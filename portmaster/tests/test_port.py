@@ -47,13 +47,13 @@ def passed(label):
     print("PASS", label, flush=True)
 
 
-def tone(path, frequency, *codec, title, album, art=None, track=None, seconds=20):
+def tone(path, frequency, *codec, title, album, art=None, track=None, seconds=20, artist="試験の音", genre=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     cover = ["-i", art, "-map", "0:a", "-map", "1:v", "-c:v", "copy", "-disposition:v", "attached_pic"] if art else []
     run("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
         f"sine=frequency={frequency}:sample_rate=44100:duration={seconds}", *cover, "-ac", 2, *codec,
-        *(["-metadata", f"track={track}"] if track else []),
-        "-metadata", f"title={title}", "-metadata", "artist=試験の音", "-metadata", f"album={album}", path)
+        *(["-metadata", f"track={track}"] if track else []), *(["-metadata", f"genre={genre}"] if genre else []),
+        "-metadata", f"title={title}", "-metadata", f"artist={artist}", "-metadata", f"album={album}", path)
 
 
 def install():
@@ -243,6 +243,95 @@ def album_playback(names):
     mpd("clear")
     shutil.rmtree(folder)
     wait_for(lambda: files() == names, "album removed")
+
+
+def browse(names):
+    """Folders, genres, artists and the search, from the list of categories."""
+    # Titles run against the numbers, and the file names need counting.
+    first = [f"00a/{title}.flac" for title in "cba"] + ["00a/d.flac"]
+    second = [f"00b/{name}.flac" for name in (1, 2, 10)]
+    for number, uri in enumerate(first, 1):
+        tone(MUSIC / uri, 400, "-c:a", "flac", title=Path(uri).stem, album="甲", track=number, seconds=3,
+             artist="客演" if number == 4 else "0奏者", genre=None if number == 4 else "0試験")
+    for uri, title in zip(second, ("ｱﾒのうた", "Zebra", "Mango")):
+        tone(MUSIC / uri, 500, "-c:a", "flac", title=title, album="乙", artist="0奏者", genre="0試験")
+    process = launch()
+    everything = names | set(first) | set(second)
+    assert files() == everything
+    mpd("clear")
+    time.sleep(3)
+
+    def started(uris, position):
+        wait_for(lambda: [row.split("file: ", 1)[1] for row in mpd("playlist")] == uris, f"queue {uris}", 10)
+        wait_for(lambda: (status()["state"], status().get("song")) == ("play", str(position)), f"song {position}", 10)
+
+    def now(uri):
+        wait_for(lambda: status("currentsong").get("file") == uri and status()["state"] == "play", uri, 10)
+
+    folders = sorted({str(Path(uri).parent) if "/" in uri else "" for uri in everything}, key=str.encode)
+    press("rightshoulder", *["dpdown"] * 6, "a", *["dpdown"] * folders.index("00a"), "a")
+    screenshot("17-folder")
+    press("dpdown", "a")
+    started(first, 1)
+    assert played() == [1, 2, 3]
+    press("b", "dpdown", "a", "a")
+    started(second, 0)
+    passed("a folder plays on by track number, or by file name")
+
+    press("b", "b", "dpup", "a", "a")
+    screenshot("18-genre")
+    press("dpdown", "a")
+    started(first[:3] + second, 1)
+    press("b", "y")
+    screenshot("19-genre-menu")
+    press("b")
+    passed("a genre plays on, album by album")
+
+    press("b", "dpup", "dpup", "a", "y")
+    screenshot("20-artist-menu")
+    press("a")
+    started(first[:3] + second, 0)  # Without the guest on the first album.
+    passed("all songs of an artist are played")
+
+    # Hiragana finds half-width katakana: あ is the first key, め the tenth of the third row.
+    press("b", *["dpdown"] * 4, "a", "a", "dpdown", "dpdown", *["dpright"] * 9, "a")
+    screenshot("21-search-keyboard")
+    press("start")
+    screenshot("22-search-results")
+    press("a")
+    now(second[0])
+    # Hiragana is followed by one set of letters, and ZE finds Zebra.
+    press("b", "a", "y", "dpright", "dpright", "dpright", "dpright", "a", "dpdown", "dpdown", *["dpleft"] * 3)
+    screenshot("21-search-letters")
+    press("b", "a", "y", *["dpdown"] * 2, "dpright", "a", *["dpup"] * 2, *["dpright"] * 3, "a", "start", "a")
+    now(second[1])
+    press("y")
+    screenshot("23-search-menu")
+    press("dpdown", "a")
+    started(second, 0)
+    passed("the album of a found song is played")
+    mpd("pause 1")  # What follows must not play anything.
+    # The extension is not searched: an F finds nothing here but names with one.
+    press("b", "a", "y", *["dpright"] * 5, "a")
+    screenshot("22-search-extension-keyboard")
+    press("start")
+    screenshot("22-search-extension")
+    press("b", "a", "y", *["dpdown"] * 2, "dpright", "a", "start")
+    # Changing the search from the menu to what is not there; confirming opens the keyboard again.
+    press("y", *["dpdown"] * 6, "a", "a", "start")
+    screenshot("24-search-nothing")
+    press("a")
+    screenshot("25-search-again")
+    press("b", "b")
+    # Leaving the empty keyboard returns to the categories.
+    press("a", "b", *["dpup"] * 9, "dpdown")
+    screenshot("26-search-left")
+    assert status("currentsong")["file"] == second[0] and status()["state"] == "pause", status()
+    passed("search with the gamepad")
+    pad("+back", "+start")
+    assert_clean(process, "browse")
+    for folder in ("00a", "00b"):
+        shutil.rmtree(MUSIC / folder)
 
 
 def change_song():
@@ -450,7 +539,7 @@ def scenarios():
     passed("thumbnails are stored")
 
     # Settings > library update starts one update job.
-    press("rightshoulder", "rightshoulder", *["dpdown"] * 5)
+    press("rightshoulder", "rightshoulder", *["dpdown"] * 7)
     screenshot("05-settings")
     job = int(status("update")["updating_db"])
     wait_for(lambda: "updating_db" not in status(), "first update job")
@@ -458,6 +547,32 @@ def scenarios():
     wait_for(lambda: "updating_db" not in status(), "update job from the gamepad")
     assert int(status("update")["updating_db"]) == job + 2
     passed("library update from Settings")
+
+    # Language and buttons are three rows above. Each choice acts at once and is stored.
+    choices = PORT / "conf/layout.ui"
+
+    def chosen(swapped, language):
+        wait_for(lambda: choices.exists() and choices.read_text() == f"swap-ab={swapped}\nlanguage={language}\n",
+                 f"swap {swapped}, {language}", 5)
+
+    press("dpup", "dpup", "a")
+    chosen(0, "en")
+    screenshot("05-settings-english")
+    press("dpup", "a")
+    chosen(1, "en")
+    press("a")  # Goes back now, which does nothing here.
+    time.sleep(1)
+    chosen(1, "en")
+    screenshot("05-settings-swapped")
+    # Holding the button that now goes back shows Now Playing, one page before Settings.
+    pad("+a")
+    time.sleep(1)
+    pad("-a")
+    press("leftshoulder", "b")
+    chosen(0, "en")
+    press("dpdown", "a")
+    chosen(0, "ja")
+    passed("language and swapped buttons from Settings")
 
     # Files added or removed while the player runs are noticed on their own.
     shutil.copyfile(MUSIC / "盤A/01.flac", MUSIC / "盤A/02.flac")
@@ -524,14 +639,22 @@ def scenarios():
     passed("leftover MPD is replaced")
 
     # Settings > last row leaves the app.
-    press("leftshoulder", *["dpdown"] * 7, "a")
+    press("leftshoulder", *["dpdown"] * 9, "a")
     assert_clean(process, "exit-settings")
+
+    browse(names)
 
     # A missing card keeps the library.
     (WORK / "roms/away").mkdir()
     MUSIC.rename(WORK / "roms/away/music")
+    choices.write_text("swap-ab=1\nlanguage=en\n")
     process = launch()
-    assert files() == names
+    screenshot("07-english")
+    press("leftshoulder", *["dpdown"] * 4, "b")
+    chosen(0, "en")
+    press("dpdown", "a")
+    chosen(0, "ja")
+    passed("language and swapped buttons are kept")
     pad("+back", "+start")
     assert_clean(process, "missing-music-folder")
     (WORK / "roms/away/music").rename(MUSIC)

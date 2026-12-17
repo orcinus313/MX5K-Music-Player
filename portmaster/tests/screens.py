@@ -1,6 +1,6 @@
 """Capture every page of the packaged port at one screen size, for review by eye.
 
-Runs inside the build container: screens.py <width>x<height> (see run.sh).
+Runs inside the build container: screens.py <width>x<height> [en] (see run.sh).
 """
 import os
 import subprocess
@@ -9,8 +9,10 @@ import sys
 import test_port as port
 
 
-def main(size):
+def main(size, language="ja"):
     port.install()
+    (port.PORT / "conf").mkdir(exist_ok=True)
+    (port.PORT / "conf/layout.ui").write_text(f"language={language}\n")
     port.run("convert", "-size", "500x500", "gradient:teal-navy", port.WORK / "cover.jpg")
     names = ["風の記憶 — とても長い曲名の表示確認　ＪＰ ｶﾀｶﾅ / English", "Blue Hour", "雨のあと", "夜明け", "Interlude",
              "青空へ", "Night Train", "終曲"]
@@ -59,14 +61,20 @@ def main(size):
         press("b", "b", *["dpdown"] * 6, "a")
         port.time.sleep(1)
         shot("08-search")
+        press("a", "start")
+        shot("08-search-results")
         # Playlists: with none saved, the first press asks for a name.
         press("b", "dpdown", "a", "a", "a", "dpdown", "a")
         shot("09-keyboard")
         press("b", "b", "rightshoulder")
         port.time.sleep(1)
         shot("10-queue")
-        press("rightshoulder", *["dpdown"] * 7)
-        shot("11-settings")
+        press("y")
+        shot("11-queue-menu")
+        press("b", "rightshoulder")
+        shot("12-settings")
+        press(*["dpdown"] * 9)
+        shot("13-settings-end")
         port.pad("+back", "+start")
         port.assert_clean(process, "screens-" + size)
     finally:
@@ -75,4 +83,4 @@ def main(size):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])
