@@ -40,7 +40,7 @@ def wait_for(check, label, timeout=40):
         if value:
             return value
         time.sleep(0.1)
-    raise AssertionError("timed out: " + label)
+    raise AssertionError(f"timed out: {label}; {status()}")
 
 
 def passed(label):
@@ -353,7 +353,8 @@ def main():
         tone(MUSIC / f"形式/{i:02d} 音 {ext}.{ext}", 330 + 40 * i, *codec, title=f"試験音 {ext}", album="形式の試験",
              art=WORK / "cover.jpg" if ext == "mp3" else None)
     for folder, frequency in (("盤A", 500), ("盤B", 600)):
-        tone(MUSIC / folder / "01.flac", frequency, "-c:a", "flac", title=f"同名アルバム {folder}", album="Best")
+        tone(MUSIC / folder / "01.flac", frequency, "-c:a", "flac", title=f"同名アルバム {folder}", album="Best",
+             art=WORK / "cover.jpg" if folder == "盤A" else None)
     before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in MUSIC.rglob("*") if p.is_file()}
 
     (XDG / "pulse").mkdir(parents=True)
@@ -377,6 +378,7 @@ def main():
     try:
         wait_for((XDG / "pulse/native").exists, "sound server")
         scenarios()
+        plumos()
     finally:
         if (PORT / "log.txt").exists():
             shutil.copyfile(PORT / "log.txt", WORK / "log-last.txt")
@@ -441,6 +443,11 @@ def scenarios():
     # Same album title in two folders stays two albums.
     press("rightshoulder", "b", "dpdown", "a")
     screenshot("04-albums")
+    stored = PORT / "conf/thumbnails"
+    wait_for(lambda: list(stored.glob("*.art")), "stored thumbnail")
+    assert not list(stored.glob("*.new"))
+    assert all(p.read_bytes()[8:10] == b"\xff\xd8" and p.stat().st_size < 20000 for p in stored.glob("*.art"))
+    passed("thumbnails are stored")
 
     # Settings > library update starts one update job.
     press("rightshoulder", "rightshoulder", *["dpdown"] * 5)
@@ -479,7 +486,8 @@ def scenarios():
     assert state["state"] == "pause" and state["playlistlength"] == "1", state
     assert level() < 1
     passed("restart restores the queue paused")
-    press("start")
+    mpd("seekcur 0")  # The restored position may be the last moment of the song.
+    press("a")  # The button to play is chosen from the start.
     wait_for(lambda: level() > 500, "resume after restart")
 
     # The firmware's quit hotkey signals every program of the port at once.
@@ -502,6 +510,7 @@ def scenarios():
 
     # A killed launcher leaves MPD behind; the next start replaces it.
     process = launch()
+    mpd("seekcur 0")
     press("start")
     wait_for(lambda: status()["state"] == "play", "playback before the kill")
     orphan = processes()["mpd.real"]
@@ -535,6 +544,260 @@ def scenarios():
     assert files() == {"曲.flac"}, files()
     pad("+back", "+start")
     assert_clean(process, "custom-music-folder")
+    (CONF / "config.ini").unlink()
+
+
+def plumos():
+    """plumOS for the GKD Pixel2: no sound server, SDL2 only on the library path that the
+    firmware sets, a directory that holds just the ports, and a panel turned by 90 degrees."""
+    triplet = "aarch64-linux-gnu"
+    libs, card, content = WORK / "firmware-lib", WORK / "card", WORK / "run/content"
+    for folder in (libs, card / "Music", content, WORK / "no-pulse"):
+        folder.mkdir(parents=True)
+    (content / "ports").symlink_to(PORTS)
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/run/content"\nCFW_NAME="plumOS"\n')
+    # Ubuntu's SDL2 wants a libpulse to start with; calling anything in this one is fatal.
+    names = subprocess.run([f"{triplet}-nm", "-D", "--defined-only", f"/usr/lib/{triplet}/libpulse.so.0"],
+                           check=True, capture_output=True, text=True).stdout.split("\n")
+    calls = {row.split()[2].split("@")[0] for row in names if len(row.split()) == 3 and row.split()[1] == "T"}
+    (WORK / "stub.c").write_text("void abort(void);\n" + "".join(f"void {c}(void) {{ abort(); }}\n" for c in sorted(calls)))
+    run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-fno-builtin", "-Wl,-soname,libpulse.so.0", WORK / "stub.c", "-o", libs / "libpulse.so.0")
+    run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-O1", "-Wall", "-I/usr/include/SDL2", f"-I/usr/include/{triplet}/SDL2",
+        "/port/tests/rotate.c", "-o", WORK / "rotate.so", "-lSDL2")
+    # For MPD the library is unusable, which is as good as missing.
+    (WORK / "no-pulse/libpulse.so.0").write_bytes(b"")
+    for name, extra in (("mpd", f"-E LD_LIBRARY_PATH={WORK}/no-pulse"),
+                        ("gkd-dap-ui", f"-E LD_PRELOAD={WORK}/pad.so:{WORK}/rotate.so -E TEST_PAD={PAD}")):
+        (PORT / "bin" / name).write_text(
+            f'#!/bin/sh\necho "$LD_LIBRARY_PATH" > {WORK}/path-{name}\n'
+            f'exec qemu-aarch64-static -L {WORK}/qemu {extra} "$0.real" "$@"\n')
+    sound = WORK / "alsa.raw"
+    (WORK / "alsa-lib").mkdir()
+    run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-O1", "-Wall", "-DPIC", "/port/tests/strict_pcm.c", "-o",
+        WORK / "alsa-lib/libasound_module_pcm_strict.so", "-lasound")
+    (WORK / "asound.conf").write_text("pcm.plumos_output { type plug slave.pcm { type strict } }\n")
+
+    # Devices as the kernel lists them, and the firmware's tool for the USB port.
+    system = WORK / "fake-system"
+    internal, usb = system / "proc/asound/card0", system / "proc/asound/card1"
+    for folder in (internal / "pcm0p/sub0", system / "dev/snd", system / "sys/class/extcon/extcon1/cable.0",
+                   system / "sys/class/extcon/extcon1/cable.1", WORK / "usb"):
+        folder.mkdir(parents=True)
+    (system / "dev/snd/pcmC0D0p").touch()
+    (system / "proc/asound/cards").write_text(
+        " 0 [rockchiprk817  ]: simple-card - rockchip,rk817\n 1 [DAC            ]: USB-Audio - Test DAC\n")
+    params, headphones, volume = internal / "pcm0p/sub0/hw_params", system / "sys/class/extcon/extcon1/cable.1/state", WORK / "volume"
+    params.write_text("closed\n")
+    for cable, name in (("cable.0", "MICROPHONE"), ("cable.1", "HEADPHONE")):
+        (system / "sys/class/extcon/extcon1" / cable / "name").write_text(name + "\n")
+    headphones.write_text("0\n")  # As on the Pixel2, where the driver never changes it.
+    memory = system / "dev/mem"
+
+    def plugged(yes):
+        """The other pins of the chip are high, to show that only this one counts."""
+        with memory.open("r+b" if memory.exists() else "wb") as file:
+            file.truncate(0xff261000)
+            file.seek(0xff260050)
+            file.write((0xffffffff if yes else 0xffffffff ^ 1 << 22).to_bytes(4, "little"))
+
+    plugged(True)
+    os.environ["GKDMUSIC_HEADPHONE_PIN"] = "gpio2:22@ff260050"
+    volume.write_text("8\n")
+    mode, calls = WORK / "usb/mode", WORK / "usb/calls"
+    mode.write_text("otg\n")
+    calls.touch()
+    tool = WORK / "usb/tool"
+    tool.write_text(f"""#!/bin/sh
+echo "$1" >> {calls}
+case "$1" in
+  probe) [ -e {WORK}/usb/attached ] && echo host > {mode} ;;
+  release-if-idle) [ -e {WORK}/usb/attached ] || echo otg > {mode} ;;
+  release) echo otg > {mode} ;;
+esac
+""")
+    tool.chmod(0o755)
+    os.environ.update(GKDMUSIC_SOUND_ROOT=str(system), GKDMUSIC_VOLUME_FILE=str(volume), GKDMUSIC_USB_HOST=str(tool),
+                      GKDMUSIC_USB_MODE=str(mode), GKDMUSIC_USB_LOCK=str(WORK / "usb/lock"),
+                      STRICT_PCM_FILE=str(sound), ALSA_PLUGIN_DIR=str(WORK / "alsa-lib"))
+
+    def plug_dac():
+        (WORK / "usb/attached").touch()
+        usb.mkdir()
+        (usb / "usbid").write_text("1234:5678\n")
+        (system / "dev/snd/pcmC1D0p").touch()
+
+    def pull_dac():
+        (WORK / "usb/attached").unlink()
+        (system / "dev/snd/pcmC1D0p").unlink()
+        shutil.rmtree(usb)
+
+    def turned(name):
+        screenshot(name + "-panel")
+        run("convert", WORK / f"{name}-panel.png", "-crop", "480x640+0+0", "+repage", "-rotate", "90", WORK / f"{name}.png")
+
+    def playing(song):
+        wait_for(lambda: (status().get("song"), status()["state"]) == (song, "play"), f"song {song} plays", 10)
+        size = sound.stat().st_size
+        wait_for(lambda: sound.stat().st_size > size + 100000, f"sound of song {song}", 10)
+        assert "error" not in status() and status()["state"] == "play", status()
+    os.environ.update(XDG_RUNTIME_DIR=str(WORK / "nothing"), PLUMOS_SDCARD_ROOT=str(card), AUDIODEV="plumos_output",
+                      ALSA_CONFIG_PATH=str(WORK / "asound.conf"), LD_LIBRARY_PATH=str(libs))
+
+    # The card's own Music folder is empty, so the one beside the ports is used.
+    process = launch()
+    assert "曲.flac" not in files() and "盤A/01.flac" in files(), files()
+    for name in ("mpd", "gkd-dap-ui"):
+        assert (WORK / f"path-{name}").read_text().strip() == str(libs)
+    mpd('add "盤A/01.flac"')
+    press("start")
+    wait_for(lambda: sound.exists() and sound.stat().st_size > 400000, "ALSA output")
+    mpd("stop")
+    data = array.array("h", sound.read_bytes()[:400000])
+    assert math.sqrt(sum(x * x for x in data) / len(data)) > 500 and "error" not in status(), status()
+    passed("plumos: sound without a sound server")
+
+    # Changing songs, seeking and choosing another song all interrupt the device.
+    mpd("clear")
+    for folder in ("盤A", "盤B", "盤A"):
+        mpd(f'add "{folder}/01.flac"')
+    mpd("play 0")
+    playing("0")
+    press("righttrigger")
+    playing("1")
+    press("righttrigger")
+    playing("2")
+    press("lefttrigger")
+    playing("1")
+    mpd("seekcur 5")
+    playing("1")
+    passed("plumos: L2 and R2 keep playing")
+
+    mpd("repeat 1")
+    params.write_text("access: RW_INTERLEAVED\nformat: S16_LE\nrate: 44100 (44100/1)\n")
+    time.sleep(1)
+    turned("07-plumos-headphones")
+    pulled = time.monotonic()
+    plugged(False)
+    while status()["state"] != "pause":
+        assert time.monotonic() - pulled < 5, "pause when the headphones are pulled"
+        time.sleep(0.002)
+    delay = time.monotonic() - pulled
+    print(f"paused {delay * 1000:.0f} ms after the headphones were pulled")
+    assert delay < 0.15, delay
+    params.write_text("closed\n")
+    volume.write_text("0\n")
+    time.sleep(1)
+    turned("08-plumos-pulled")
+    time.sleep(1)
+    plugged(True)
+    time.sleep(1)
+    assert status()["state"] == "pause", "putting them in again must not start the music"
+    press("start")
+    playing("1")
+    passed("plumos: pulling the headphones pauses")
+
+    # 8 was set with headphones and 0 with the speaker.
+    def volume_is(value):
+        wait_for(lambda: volume.read_text() == f"{value}\n", f"volume {value}", 5)
+
+    volume_is(8)
+    plugged(False)
+    volume_is(0)
+    assert status()["state"] == "pause"
+    volume.write_text("15\n")
+    time.sleep(1)
+    mpd("play 1")
+    playing("1")
+    plugged(True)
+    volume_is(8)
+    time.sleep(1)
+    playing("1")
+    kept = PORT / "conf/volumes"
+    wait_for(lambda: kept.exists() and kept.read_text() == "15 8 1\n", "stored volumes", 10)
+    passed("plumos: speaker and headphones keep their own volume")
+
+    # Holding B leads to Now Playing from anywhere; a short press is still "back".
+    def hold_b():
+        pad("+b")
+        time.sleep(1)  # pad() takes half a second itself.
+        pad("-b")
+
+    def page(name, expected):
+        """The tab with the light line below it."""
+        turned(name)
+        colours = [run("convert", WORK / f"{name}.png", "-format", f"%[hex:u.p{{{12 + 155 * i + 70},42}}]", "info:",
+                       capture_output=True, text=True).stdout[:6] for i in range(4)]
+        assert [c == "6ADDC2" or c == max(colours) for c in colours].index(True) == expected, (name, colours)
+
+    press("leftshoulder", "leftshoulder")
+    page("11-queue", 2)
+    press("y")
+    hold_b()
+    page("12-held-b-in-menu", 0)
+    press("rightshoulder", *["dpup"] * 12, "a", "a", "b")
+    page("13-short-b", 1)
+    hold_b()
+    page("14-held-b-in-library", 0)
+    hold_b()
+    page("15-held-b-on-playing", 0)
+    passed("plumos: holding B shows Now Playing")
+
+    # Holding down runs to the last row of Settings; library update is two above it.
+    press("leftshoulder")
+    for way in ("dpup", "dpdown"):
+        pad("+" + way)
+        time.sleep(2.5)
+        pad("-" + way)
+    turned("16-held-down")
+    job = int(status("update")["updating_db"])
+    wait_for(lambda: "updating_db" not in status(), "update job")
+    press("dpup", "dpup", "a")
+    wait_for(lambda: "updating_db" not in status(), "update job after holding down")
+    assert int(status("update")["updating_db"]) == job + 2
+    time.sleep(1)
+    press("rightshoulder")
+    passed("plumos: holding up or down goes on through a list")
+
+    # The USB port is left alone until the user asks for a DAC in Settings.
+    assert not calls.read_text() and mode.read_text() == "otg\n"
+    press("leftshoulder", *["dpup"] * 8, "a")
+    wait_for(lambda: calls.read_text().split() == ["probe"], "search from Settings")
+    time.sleep(3)
+    turned("09-plumos-no-dac")
+    (WORK / "usb/attached").touch()
+    mpd("play 1")
+    press("a")
+    wait_for(lambda: mode.read_text() == "host\n", "USB port turned round")
+    plug_dac()
+    time.sleep(2)
+    playing("1")
+    turned("10-plumos-dac")
+    plugged(False)
+    time.sleep(1)
+    assert status()["state"] == "play", "the socket is not in use with a DAC"
+    pull_dac()
+    wait_for(lambda: status()["state"] == "pause", "pause when the DAC is pulled", 5)
+    wait_for(lambda: mode.read_text() == "otg\n", "USB port given back")
+    passed("plumos: USB DAC found, used and pulled")
+    mpd("repeat 0")
+    plug_dac()
+    press("a")
+    wait_for(lambda: mode.read_text() == "host\n", "USB port turned round again")
+    time.sleep(2)
+    pad("+back", "+start")
+    assert_clean(process, "plumos-exit")
+    assert mode.read_text() == "otg\n" and calls.read_text().split()[-1] == "release"
+    pull_dac()
+
+    shutil.copyfile(MUSIC / "盤B/01.flac", card / "Music/カード.flac")
+    # Headphones were put in while the player was closed.
+    assert kept.read_text() == "15 8 0\n" and volume.read_text() == "15\n", (kept.read_text(), volume.read_text())
+    plugged(True)
+    process = launch()
+    volume_is(8)
+    assert files() == {"カード.flac"}, files()
+    pad("+back", "+start")
+    assert_clean(process, "plumos-music-folder")
 
 
 if __name__ == "__main__":

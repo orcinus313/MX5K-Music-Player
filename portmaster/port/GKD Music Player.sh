@@ -24,10 +24,19 @@ PIDFILE="/tmp/gkdmusic-mpd.pid"
 cd "$GAMEDIR" || exit 1
 exec > "$GAMEDIR/log.txt" 2>&1
 mkdir -p "$CONFDIR/playlists"
+echo "System: ${CFW_NAME:-unknown} ${CFW_VERSION:-}"
 chmod +x "$GAMEDIR/bin/mpd" "$GAMEDIR/bin/gkd-dap-ui" 2>/dev/null
 
-### Music folder: conf/config.ini may name another one.
+### Music folder: conf/config.ini may name another one. plumOS gives ports a directory
+### that holds nothing but them, and keeps music in a folder at the top of the card.
 MUSIC_DIR="/$directory/music"
+if [ "$CFW_NAME" = "plumOS" ]; then
+  roms=$(dirname "$(readlink -f "/$directory/ports")")
+  MUSIC_DIR="${PLUMOS_SDCARD_ROOT:-/mnt/plumos-user}/Music"
+  if [ -n "$(ls -A "$roms/music" 2>/dev/null)" ] && [ -z "$(ls -A "$MUSIC_DIR" 2>/dev/null)" ]; then
+    MUSIC_DIR="$roms/music"
+  fi
+fi
 if [ -f "$CONFDIR/config.ini" ]; then
   custom=$(sed -n 's/^[[:space:]]*MUSIC_DIR[[:space:]]*=[[:space:]]*//p' "$CONFDIR/config.ini" | tr -d '\r' | tail -n 1)
   custom="${custom%"${custom##*[![:space:]]}"}"
@@ -55,6 +64,43 @@ if [ -z "$SDL_VIDEODRIVER" ] && [ -S "$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-waylan
   export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}" SDL_VIDEODRIVER=wayland
 fi
 PULSE="$XDG_RUNTIME_DIR/pulse/native"
+# Library paths of a firmware can break the port, but on plumOS they lead to SDL2.
+RUN=(env -u LD_LIBRARY_PATH)
+[ "$CFW_NAME" = "plumOS" ] && RUN=()
+
+### Sound server where there is one, otherwise ALSA with the firmware's device.
+if [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
+  OUTPUT="type \"pulse\"
+  server \"unix:$PULSE\""
+  SOUND=(--pulse-socket "$PULSE")
+  echo "Sound: PulseAudio"
+else
+  OUTPUT="type \"alsa\"
+  device \"${AUDIODEV:-default}\""
+  SOUND=(--alsa)
+  echo "Sound: ALSA ${AUDIODEV:-default}"
+fi
+
+### plumOS keeps the volume in a file, and its only USB port is turned round
+### for a DAC when the user asks for that in Settings, never by itself.
+USB_DAC=""
+if [ "$CFW_NAME" = "plumOS" ]; then
+  SOUND+=(--volume-file "${GKDMUSIC_VOLUME_FILE:-/run/plumos/volume/current}" --volume-steps 20 \
+          --volume-store "$CONFDIR/volumes")
+  if [ -x "${GKDMUSIC_USB_HOST:-/usr/lib/plumos/init.d/15-usb-host-reenumerate}" ]; then
+    USB_DAC="$GAMEDIR/usb-dac.sh"
+    SOUND+=(--usb-tool "$USB_DAC")
+  fi
+fi
+# The GKD Pixel2 has the headphone contact on this pin, high when something is plugged in.
+# The firmware's driver keeps it for itself, so the player reads its level at this address.
+HEADPHONE_PIN="$GKDMUSIC_HEADPHONE_PIN"
+if [ "$CFW_NAME" = "plumOS" ] &&
+   tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qE 'rk3326|px30'; then
+  HEADPHONE_PIN=gpio2:22@ff260050
+fi
+[ -n "$HEADPHONE_PIN" ] && SOUND+=(--headphone-pin "$HEADPHONE_PIN")
+[ -n "$GKDMUSIC_SOUND_ROOT" ] && SOUND+=(--sound-root "$GKDMUSIC_SOUND_ROOT")
 
 ### Screen-off while playing is offered only where the backlight can be switched.
 BACKLIGHT=""
@@ -100,6 +146,7 @@ cleanup() {
     echo 0 > "$BACKLIGHT/bl_power"
   fi
   stop_mpd "$mpd_pid"
+  [ -n "$USB_DAC" ] && [ -n "$RUNDIR" ] && sh "$USB_DAC" release
   rm -f "$PIDFILE"
   [ -n "$RUNDIR" ] && rm -rf "$RUNDIR"
   type pm_finish >/dev/null 2>&1 && pm_finish
@@ -112,6 +159,7 @@ trap 'exit 143' HUP INT TERM
 
 ### The socket needs a Unix file system, which the card may not have.
 RUNDIR=$(mktemp -d /tmp/gkdmusic.XXXXXX) || exit 1
+export GKDMUSIC_USB_STATE="$RUNDIR/usb-port"
 
 cat > "$RUNDIR/mpd.conf" <<EOF
 music_directory "$MUSIC_DIR"
@@ -124,14 +172,13 @@ restore_paused "yes"
 auto_update "$AUTO_UPDATE"
 replaygain "off"
 audio_output {
-  type "pulse"
+  $OUTPUT
   name "GKD Music Player"
-  server "unix:$PULSE"
   mixer_type "none"
 }
 EOF
 
-env -u LD_LIBRARY_PATH "$GAMEDIR/bin/mpd" --no-daemon --stderr "$RUNDIR/mpd.conf" &
+"${RUN[@]}" "$GAMEDIR/bin/mpd" --no-daemon --stderr "$RUNDIR/mpd.conf" &
 mpd_pid=$!
 echo "$mpd_pid" > "$PIDFILE"
 for _ in $(seq 100); do
@@ -157,11 +204,12 @@ if [ -f /storage/.config/emulationstation/scripts/90-gkd-idle-backlight.sh ]; th
   WAKE=(--v37-backlight-wake --idle-grace-ms 12000)
 fi
 
-env -u LD_LIBRARY_PATH "$GAMEDIR/bin/gkd-dap-ui" --fullscreen --software \
+"${RUN[@]}" "$GAMEDIR/bin/gkd-dap-ui" --fullscreen --software \
   --font "$GAMEDIR/assets/NotoSansCJKjp-Regular.otf" \
-  --socket "$RUNDIR/mpd.sock" --pulse-socket "$PULSE" --music-root "$MUSIC_DIR" \
+  --socket "$RUNDIR/mpd.sock" "${SOUND[@]}" --music-root "$MUSIC_DIR" \
   --settings "$CONFDIR/layout" --history "$CONFDIR/history" \
   --favorites "$CONFDIR/favorites" --playlist-dir "$CONFDIR/playlists" \
+  --thumbnail-dir "$CONFDIR/thumbnails" \
   "${BATTERY[@]}" "${BLANK[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
 ui_pid=$!
 wait "$ui_pid"

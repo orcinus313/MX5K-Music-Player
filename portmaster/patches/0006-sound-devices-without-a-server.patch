@@ -1,0 +1,727 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,5 +1,6 @@
+ #include "wake.hpp"
+ #include "blank.hpp"
++#include "sound.hpp"
+ #include <charconv>
+ #include "collections.hpp"
+ #include "input.hpp"
+@@ -34,10 +35,10 @@
+ }
+ struct Options {
+     std::string font, socket, capture, exercise, settings, history, pulse, battery, music, favoriteFile, playlistDir;
+-    std::string replaygainWorker, replaygainState, initProbe, backlight;
++    std::string replaygainWorker, replaygainState, initProbe, backlight, soundRoot, volumeFile, usbTool, headphonePin, volumeStore;
+     std::vector<std::string> art;
+-    int idleGraceMs = 0;
+-    bool v37BacklightWake = false, updateLibrary = false;
++    int idleGraceMs = 0, volumeSteps = 0;
++    bool v37BacklightWake = false, updateLibrary = false, alsa = false;
+     bool trace = false, fullscreen = false, top = false, software = false;
+ };
+ Options options(int argc, char** argv) {
+@@ -73,6 +74,13 @@
+         else if (key == "--exercise") o.exercise = value();
+         else if (key == "--update-library") o.updateLibrary = true;
+         else if (key == "--backlight") o.backlight = value();
++        else if (key == "--alsa") o.alsa = true;
++        else if (key == "--volume-file") o.volumeFile = value();
++        else if (key == "--volume-steps") o.volumeSteps = std::atoi(value().c_str());
++        else if (key == "--usb-tool") o.usbTool = value();
++        else if (key == "--volume-store") o.volumeStore = value();
++        else if (key == "--headphone-pin") o.headphonePin = value();
++        else if (key == "--sound-root") o.soundRoot = value();
+         else if (key == "--trace") o.trace = true;
+         else if (key == "--fullscreen") o.fullscreen = true;
+         else if (key == "--top-art") o.top = true;
+@@ -160,6 +168,10 @@
+                {3, "ミックス 123", "GKD-DAP", "合成音", "ミックス.wav"}};
+     return p;
+ }
++std::function<OutputState()> systemSound(const Options& o) {
++    if (!o.alsa) return {};
++    return [reader = std::make_shared<sound::Reader>(o.soundRoot, o.volumeFile, o.volumeSteps)] { return reader->read(); };
++}
+ class App {
+     using Controller = std::unique_ptr<SDL_GameController, decltype(&SDL_GameControllerClose)>;
+ public:
+@@ -170,13 +182,17 @@
+                          options.settings.empty() ? "" : options.settings + ".replaygain");
+           })),
+           library(options.socket.empty() ? nullptr : std::make_unique<Library>(options.socket, options.history)),
+-          output(options.pulse.empty() && options.battery.empty() ? nullptr :
+-                 std::make_unique<OutputReader>(options.pulse, options.battery)),
++          output(options.pulse.empty() && options.battery.empty() && !options.alsa ? nullptr :
++                 std::make_unique<OutputReader>(options.pulse, options.battery, systemSound(options))),
+           artwork(640, options.music), thumbnails(112, options.music), favorites(options.favoriteFile),
+           replaygain(options.replaygainWorker, options.music, options.replaygainState, options.socket, options.trace) {
+         screen.simulated = !player;
+         screen.topArt = initStep("layout-settings", [&] { return loadTopLayout(options.settings, options.top); });
+         if (opts.trace) std::cout << "LAYOUT=" << (screen.topArt ? "top" : "left") << '\n';
++        screen.canFindUsb = usbTool.available();
++        screen.keepsVolumes = soundWatch.keepsVolumes();
++        // The button to play is what one wants first.
++        if (player && opts.exercise.empty()) screen.focus = focus[static_cast<int>(Page::Playing)] = 2;
+         initStep("controller-open", [&] {
+             for (int i = 0; i < SDL_NumJoysticks(); ++i) open(i);
+         });
+@@ -289,6 +305,7 @@
+     }
+     bool poll() {
+         bool change = replaygain.poll(screen.overlay, screen.notice);
++        change = soundChanged() || change;
+         const auto previousCatalog = screen.library.catalog;
+         if (library && library->read(libraryRevision, screen.library)) {
+             if (previousCatalog != screen.library.catalog) {
+@@ -617,6 +634,39 @@
+         }
+         request(std::move(cmd));
+     }
++    bool soundChanged() {
++        using Change = sound::Watch::Change;
++        bool playing = player && playback.connected && playback.playing;
++        const auto what = soundWatch.poll(playing);
++        if (what == Change::HeadphonesOut) playing = soundWatch.wasPlaying();
++        if (what == Change::HeadphonesOut || what == Change::UsbOut) {
++            if (player) player->send({Operation::Pause, 0, {}});
++            if (what == Change::UsbOut) usbTool.run("removed");
++            if (playing) screen.notice = what == Change::UsbOut ? "USB DACが外れたため一時停止しました" :
++                                                                  "ヘッドホンが外れたため一時停止しました";
++            pauseNotice = playing ? screen.notice : "";
++            pauseSeen = false;
++            return true;
++        }
++        if (what == Change::UsbIn) {
++            if (opts.alsa && player) player->send({Operation::Reopen, 0, {}});
++            screen.notice = "USB DACに接続しました";
++            searchingUsb = false;
++            return true;
++        }
++        if (searchingUsb && !usbTool.running()) {
++            searchingUsb = false;
++            screen.notice = soundWatch.usb() ? "USB DACは接続済みです" : "USB DACが見つかりません";
++            return true;
++        }
++        // The message has done its work when the music goes on.
++        if (pauseNotice.empty()) return false;
++        pauseSeen = pauseSeen || !playing;
++        if (!pauseSeen || !playing) return false;
++        if (screen.notice == pauseNotice) screen.notice.clear();
++        pauseNotice.clear();
++        return true;
++    }
+     bool overlayInput(Action action) {
+         auto& editor = screen.overlay;
+         if (action == Action::Back) { closeOverlay(); return true; }
+@@ -808,6 +858,11 @@
+                 screen.focus = 3;
+                 return true;
+             }
++            if (a == Action::Confirm && screen.focus == 0 && usbTool.available()) {
++                if (usbTool.run("probe")) searchingUsb = true;
++                screen.notice = "USB DACを探しています";
++                return true;
++            }
+             if (a == Action::Confirm && screen.focus == 3) {
+                 screen.chooseLayout = true;
+                 screen.focus = screen.topArt ? 1 : 0;
+@@ -913,6 +968,11 @@
+     FavoriteStore favorites;
+     ReplayGain replaygain;
+     std::string thumbActive;
++    sound::Watch soundWatch{opts.soundRoot, opts.headphonePin, opts.socket,
++                           opts.volumeFile, opts.volumeSteps, opts.volumeStore};
++    sound::UsbTool usbTool{opts.usbTool};
++    bool searchingUsb = false, pauseSeen = false;
++    std::string pauseNotice;
+     unsigned libraryRevision = 0, outputRevision = 0;
+     bool selectHeld = false, updateRequested = false;
+     std::vector<Controller> controllers;
+@@ -1046,6 +1106,7 @@
+             if (!handle) throw std::runtime_error(SDL_GetError());
+             return handle;
+         });
++        SDL_ShowCursor(SDL_DISABLE);  // Without a window system SDL draws one itself.
+         auto renderer = initStep("renderer", [&] {
+             std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> handle(
+                 SDL_CreateRenderer(window.get(), -1, opts.software ? SDL_RENDERER_SOFTWARE : SDL_RENDERER_ACCELERATED),
+--- a/src/output.cpp
++++ b/src/output.cpp
+@@ -114,8 +114,8 @@
+     return q.done ? q.result : OutputState{};
+ }
+ }
+-OutputReader::OutputReader(std::string pulse, std::string battery)
+-    : thread_(&OutputReader::run, this, std::move(pulse), std::move(battery)) {}
++OutputReader::OutputReader(std::string pulse, std::string battery, std::function<OutputState()> system)
++    : thread_(&OutputReader::run, this, std::move(pulse), std::move(battery), std::move(system)) {}
+ OutputReader::~OutputReader() {
+     stopping_ = true;
+     thread_.join();
+@@ -127,9 +127,9 @@
+     state = state_;
+     return true;
+ }
+-void OutputReader::run(std::string pulse, std::string battery) {
++void OutputReader::run(std::string pulse, std::string battery, std::function<OutputState()> system) {
+     while (!stopping_) {
+-        auto current = getPulse(pulse, stopping_);
++        auto current = system ? system() : getPulse(pulse, stopping_);
+         std::ifstream file(battery);
+         int capacity = -1;
+         if (file >> capacity && capacity >= 0 && capacity <= 100)
+@@ -141,7 +141,8 @@
+                 ++revision_;
+             }
+         }
+-        for (int i = 0; i < 20 && !stopping_; ++i) std::this_thread::sleep_for(100ms);
++        // Reading files is cheap enough to follow the volume buttons.
++        for (int i = 0; i < (system ? 4 : 20) && !stopping_; ++i) std::this_thread::sleep_for(100ms);
+     }
+ }
+ 
+--- a/src/output.hpp
++++ b/src/output.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include <atomic>
++#include <functional>
+ #include <mutex>
+ #include <string>
+ #include <thread>
+@@ -13,11 +14,12 @@
+ };
+ class OutputReader {
+ public:
+-    OutputReader(std::string pulse, std::string battery);
++    // system is asked instead of PulseAudio where there is none.
++    OutputReader(std::string pulse, std::string battery, std::function<OutputState()> system = {});
+     ~OutputReader();
+     bool read(unsigned& revision, OutputState& state);
+ private:
+-    void run(std::string pulse, std::string battery);
++    void run(std::string pulse, std::string battery, std::function<OutputState()> system);
+     std::atomic<bool> stopping_{false};
+     std::mutex mutex_;
+     unsigned revision_ = 0;
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -175,6 +175,11 @@
+         if (mpd_status_get_state(status) == MPD_STATE_STOP) return mpd_run_play(c);
+         return mpd_run_pause(c, mpd_status_get_state(status) == MPD_STATE_PLAY);
+     case Operation::Stop: return mpd_run_stop(c);
++    case Operation::Pause:
++        return mpd_status_get_state(status) != MPD_STATE_PLAY || mpd_run_pause(c, true);
++    // A pause closes the sound device, so that the next one can be chosen.
++    case Operation::Reopen:
++        return mpd_status_get_state(status) != MPD_STATE_PLAY || (mpd_run_pause(c, true) && mpd_run_pause(c, false));
+     // MPD refuses both while stopped, when there is no song to change.
+     case Operation::Previous: return mpd_status_get_state(status) == MPD_STATE_STOP || mpd_run_previous(c);
+     case Operation::Next: return mpd_status_get_state(status) == MPD_STATE_STOP || mpd_run_next(c);
+--- a/src/player.hpp
++++ b/src/player.hpp
+@@ -9,7 +9,7 @@
+ #include <vector>
+ 
+ enum class Operation { Toggle, Stop, Previous, Next, Seek, Shuffle, Repeat, PlayId, PlayUri, Remove, Up, Down,
+-    Append, PlayNext, Clear, ReplayGain, Update, PlayAlbum, PreviousOrRestart, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
++    Append, PlayNext, Clear, ReplayGain, Update, PlayAlbum, PreviousOrRestart, Pause, Reopen, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
+     DeletePlaylist, AddToPlaylist, RemoveFromPlaylist, MovePlaylistSong, PlayPlaylist };
+ struct Command {
+     Operation operation;
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -0,0 +1,468 @@
++#pragma once
++
++#include "output.hpp"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cerrno>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <fstream>
++#include <linux/gpio.h>
++#include <linux/input.h>
++#include <mpd/client.h>
++#include <sound/asound.h>
++#include <spawn.h>
++#include <string>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/wait.h>
++#include <thread>
++#include <unistd.h>
++#include <utility>
++#include <vector>
++
++extern char** environ;
++
++// What the kernel tells about sound devices, for systems without a sound server and for
++// noticing that headphones were pulled out. root is empty except in tests.
++namespace sound {
++constexpr int cards = 32;
++inline std::string cardPath(const std::string& root, int card) {
++    return root + "/proc/asound/card" + std::to_string(card);
++}
++inline bool hasPlayback(const std::string& root, int card) {
++    return access((root + "/dev/snd/pcmC" + std::to_string(card) + "D0p").c_str(), F_OK) == 0;
++}
++inline int usbCard(const std::string& root) {
++    for (int i = 0; i < cards; ++i)
++        if (access((cardPath(root, i) + "/usbid").c_str(), F_OK) == 0 && hasPlayback(root, i)) return i;
++    return -1;
++}
++
++// The headphone socket as Watch last saw it: 1 in use, 0 empty, -1 unknown.
++inline std::atomic<int> headphones{-1};
++
++// Asks everything that may know about the socket. A source that the driver never updates
++// stays at "empty", so the socket is in use when any of them says so.
++class Socket {
++public:
++    // pin is "<chip>:<line>@<address>", for boards whose sound driver does not watch the
++    // socket. The address is that of the register with the levels of the chip's pins.
++    Socket(std::string root, const std::string& pin) : root_(std::move(root)) {
++        openInputs();
++        openControls();
++        openCables();
++        if (sources_.empty() || sources_.back().kind == Kind::Cable) {
++            const auto before = sources_.size();
++            openPin(pin);
++            if (sources_.size() == before) openRegister(pin);
++        }
++        describe();
++    }
++    ~Socket() { for (const auto& source : sources_) if (source.fd >= 0) close(source.fd); }
++    Socket(const Socket&) = delete;
++    Socket& operator=(const Socket&) = delete;
++
++    int read() {
++        int all = -1;
++        for (auto& source : sources_) {
++            const int state = value(source);
++            if (state >= 0 && source.last >= 0 && state != source.last)
++                std::printf("Headphone socket: %s %d\n", source.name.c_str(), state);
++            if (state >= 0) source.last = state;
++            all = std::max(all, state);
++        }
++        return all;
++    }
++
++private:
++    enum class Kind { Input, Control, Cable, Pin, Register };
++    struct Source {
++        Kind kind;
++        int fd;
++        std::string name;
++        unsigned numid = 0;  // Of the control, or of the bit in the register.
++        const volatile std::uint32_t* levels = nullptr;
++        int last = -1;
++    };
++    using Switches = std::array<unsigned long, SW_MAX / (8 * sizeof(unsigned long)) + 1>;
++
++    static int value(const Source& source) {
++        if (source.kind == Kind::Input) {
++            Switches bits{};
++            return ioctl(source.fd, EVIOCGSW(sizeof bits), bits.data()) < 0 ? -1 : bits[0] >> SW_HEADPHONE_INSERT & 1;
++        }
++        if (source.kind == Kind::Control) {
++            snd_ctl_elem_value value{};
++            value.id.numid = source.numid;
++            return ioctl(source.fd, SNDRV_CTL_IOCTL_ELEM_READ, &value) < 0 ? -1 : value.value.integer.value[0] != 0;
++        }
++        if (source.kind == Kind::Pin) {
++            gpiohandle_data data{};
++            return ioctl(source.fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &data) < 0 ? -1 : data.values[0] != 0;
++        }
++        if (source.kind == Kind::Register) return *source.levels >> source.numid & 1;
++        char state = 0;
++        return pread(source.fd, &state, 1, 0) != 1 ? -1 : state == '1';
++    }
++    void openInputs() {
++        for (int i = 0; i < 32; ++i) {
++            const auto path = root_ + "/dev/input/event" + std::to_string(i);
++            const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++            if (fd < 0) continue;
++            Switches bits{};
++            if (ioctl(fd, EVIOCGBIT(EV_SW, sizeof bits), bits.data()) >= 0 && (bits[0] >> SW_HEADPHONE_INSERT & 1))
++                sources_.push_back({Kind::Input, fd, path});
++            else close(fd);
++        }
++    }
++    void openControls() {
++        for (int card = 0; card < cards; ++card) {
++            const auto path = root_ + "/dev/snd/controlC" + std::to_string(card);
++            const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++            if (fd < 0) continue;
++            bool used = false;
++            snd_ctl_elem_list list{};
++            if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) >= 0 && list.count) {
++                std::vector<snd_ctl_elem_id> ids(list.count);
++                list.space = list.count;
++                list.pids = ids.data();
++                if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) >= 0)
++                    for (unsigned i = 0; i < std::min(list.used, list.space); ++i) {
++                        const std::string name = reinterpret_cast<const char*>(ids[i].name);
++                        controls_ += (controls_.empty() ? "" : ", ") + name;
++                        if (used || name.find("Jack") == std::string::npos || name.find("Mic") != std::string::npos ||
++                            name.find("Head") == std::string::npos) continue;
++                        sources_.push_back({Kind::Control, fd, path + " " + name, ids[i].numid});
++                        used = true;
++                    }
++            }
++            if (!used) close(fd);
++        }
++    }
++    // "HEADPHONE" is the name the kernel gives this cable.
++    void openCables() {
++        for (int i = 0; i < 16; ++i)
++            for (int cable = 0; cable < 16; ++cable) {
++                const auto path = root_ + "/sys/class/extcon/extcon" + std::to_string(i) + "/cable." + std::to_string(cable);
++                std::ifstream file(path + "/name");
++                std::string name;
++                if (!(file >> name)) break;
++                if (name != "HEADPHONE") continue;
++                const int fd = open((path + "/state").c_str(), O_RDONLY | O_CLOEXEC);
++                if (fd >= 0) sources_.push_back({Kind::Cable, fd, path});
++            }
++    }
++    // Only a pin that nobody uses can be had, and only to read it.
++    void openPin(const std::string& pin) {
++        const auto colon = pin.find(':');
++        if (colon == std::string::npos) return;
++        for (int i = 0; i < 16; ++i) {
++            const auto path = "/dev/gpiochip" + std::to_string(i);
++            const int chip = open(path.c_str(), O_RDONLY | O_CLOEXEC);
++            if (chip < 0) continue;
++            gpiochip_info info{};
++            if (ioctl(chip, GPIO_GET_CHIPINFO_IOCTL, &info) >= 0 && pin.compare(0, colon, info.label) == 0) {
++                gpioline_info line{};
++                line.line_offset = static_cast<unsigned>(std::atoi(pin.c_str() + colon + 1));
++                const bool known = ioctl(chip, GPIO_GET_LINEINFO_IOCTL, &line) >= 0;
++                pin_ = path + ":" + std::to_string(line.line_offset) + (!known ? " unknown" : line.flags & GPIOLINE_FLAG_KERNEL ?
++                       std::string(" used by ") + line.consumer : line.flags & GPIOLINE_FLAG_IS_OUT ? " is an output" : " free");
++                if (known && !(line.flags & (GPIOLINE_FLAG_KERNEL | GPIOLINE_FLAG_IS_OUT))) {
++                    gpiohandle_request request{};
++                    request.lineoffsets[0] = line.line_offset;
++                    request.flags = GPIOHANDLE_REQUEST_INPUT;
++                    request.lines = 1;
++                    std::strcpy(request.consumer_label, "gkdmusic");
++                    if (ioctl(chip, GPIO_GET_LINEHANDLE_IOCTL, &request) >= 0 && request.fd > 0)
++                        sources_.push_back({Kind::Pin, request.fd, path + ":" + std::to_string(line.line_offset)});
++                }
++            }
++            close(chip);
++        }
++    }
++    // A pin that a driver keeps for itself can still be looked at. Nothing is written: the
++    // page is mapped for reading only.
++    void openRegister(const std::string& pin) {
++        const auto colon = pin.find(':'), at = pin.find('@');
++        if (colon == std::string::npos || at == std::string::npos) return;
++        const auto address = std::strtoull(pin.c_str() + at + 1, nullptr, 16);
++        const auto size = static_cast<unsigned long long>(sysconf(_SC_PAGESIZE));
++        const int fd = open((root_ + "/dev/mem").c_str(), O_RDONLY | O_SYNC | O_CLOEXEC);
++        void* page = fd < 0 ? MAP_FAILED : mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, static_cast<off_t>(address & ~(size - 1)));
++        if (page == MAP_FAILED) std::printf("Headphone socket: no access to the pin: %s\n", std::strerror(errno));
++        if (fd >= 0) close(fd);
++        if (page == MAP_FAILED) return;
++        Source source{Kind::Register, -1, "register " + pin, static_cast<unsigned>(std::atoi(pin.c_str() + colon + 1)) & 31};
++        source.levels = reinterpret_cast<const volatile std::uint32_t*>(static_cast<const char*>(page) + (address & (size - 1)));
++        sources_.push_back(source);
++    }
++    // For the log: what was found, and what else there is in case it is the wrong thing.
++    void describe() {
++        for (auto& source : sources_) {
++            source.last = value(source);
++            std::printf("Headphone socket: %s %d\n", source.name.c_str(), source.last);
++        }
++        if (sources_.empty()) std::printf("Headphone socket: not found\n");
++        if (!pin_.empty()) std::printf("  pin: %s\n", pin_.c_str());
++        if (!controls_.empty()) std::printf("  controls: %s\n", controls_.c_str());
++        for (int i = 0; i < 16; ++i)
++            for (const auto& path : {"/sys/class/input/event" + std::to_string(i) + "/device/name",
++                                     "/sys/class/extcon/extcon" + std::to_string(i) + "/state"}) {
++                std::ifstream file(root_ + path);
++                std::string all;
++                for (std::string line; std::getline(file, line);) all += " " + line;
++                if (!all.empty()) std::printf("  %s:%s\n", path.c_str(), all.c_str());
++            }
++        std::fflush(stdout);
++    }
++
++    std::string root_, controls_, pin_;
++    std::vector<Source> sources_;
++};
++
++// What the output lines of the player show when no sound server can be asked.
++class Reader {
++public:
++    Reader(std::string root, std::string volume, int steps)
++        : root_(std::move(root)), volume_(std::move(volume)), steps_(steps) {}
++    OutputState read() {
++        OutputState state;
++        int card = -1;
++        for (int i = 0; i < cards && card < 0; ++i) {
++            std::ifstream file(cardPath(root_, i) + "/pcm0p/sub0/hw_params");
++            for (std::string line; std::getline(file, line);)
++                if (line.rfind("rate: ", 0) == 0) {
++                    card = i;
++                    state.rate = line.substr(6, line.find(' ', 6) - 6) + " Hz";
++                }
++        }
++        const int usb = usbCard(root_);
++        if (usb >= 0 && (card < 0 || card == usb)) state.name = cardName(usb);
++        else {
++            const int plugged = headphones;
++            state.name = plugged < 0 ? "内蔵出力（端子不明）" : plugged ? "有線ヘッドホン" : "本体スピーカー";
++        }
++        std::ifstream file(volume_);
++        int value = 0;
++        if (steps_ > 0 && file >> value) {
++            value = std::clamp(value, 0, steps_);
++            state.volume = std::to_string((value * 100 + steps_ / 2) / steps_) + "%";
++            state.mute = value ? "解除" : "ミュート";
++        }
++        return state;
++    }
++
++private:
++    std::string cardName(int card) const {
++        std::ifstream file(root_ + "/proc/asound/cards");
++        for (std::string line; std::getline(file, line);) {
++            int number = -1;
++            const auto dash = line.find(" - ");
++            if (std::sscanf(line.c_str(), "%d [", &number) == 1 && number == card && dash != std::string::npos)
++                return line.substr(dash + 3);
++        }
++        return "USB DAC";
++    }
++    std::string root_, volume_;
++    int steps_;
++};
++
++// Remembers one volume for the speaker and one for headphones, where the system keeps its
++// volume in a file. The volume buttons change that file; this only exchanges the value when
++// the sound takes another way.
++class Volumes {
++public:
++    Volumes(std::string file, int steps, std::string store)
++        : file_(std::move(file)), store_(std::move(store)), steps_(steps) {
++        std::ifstream input(store_);
++        int speaker = -1, headphones = -1, last = -1;
++        if (input >> speaker >> headphones >> last) {
++            saved_ = {std::clamp(speaker, -1, steps_), std::clamp(headphones, -1, steps_)};
++            last_ = last;
++        }
++    }
++    ~Volumes() { keep(); }
++    Volumes(const Volumes&) = delete;
++    Volumes& operator=(const Volumes&) = delete;
++
++    bool available() const { return !store_.empty() && steps_ > 0 && access(file_.c_str(), W_OK) == 0; }
++    // route is 0 for the speaker and 1 for headphones. True when this turned the volume down.
++    bool use(int route) {
++        if (route == route_ || !available()) return false;
++        const int now = read();
++        if (now < 0) return false;
++        // Changes made while the player was closed count, unless the socket changed meanwhile.
++        const bool same = route_ < 0 && last_ == route;
++        if (route_ >= 0) saved_[route_] = now;
++        route_ = last_ = route;
++        touch();
++        if (same || saved_[route] < 0) saved_[route] = now;
++        if (saved_[route] == now) return false;
++        write(file_, std::to_string(saved_[route]));
++        return saved_[route] < now;
++    }
++    // Follows the volume buttons.
++    void follow() {
++        const auto now = std::chrono::steady_clock::now();
++        if (route_ < 0 || now < next_) return;
++        next_ = now + std::chrono::milliseconds(200);
++        const int value = read();
++        if (value >= 0 && value != saved_[route_]) {
++            saved_[route_] = value;
++            touch();
++        }
++        if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
++    }
++
++private:
++    int read() const {
++        std::ifstream input(file_);
++        int value = -1;
++        return input >> value && value >= 0 && value <= steps_ ? value : -1;
++    }
++    static void write(const std::string& path, const std::string& text) {
++        const auto fresh = path + ".gkdmusic";
++        bool good;
++        {
++            std::ofstream output(fresh);
++            output << text << '\n';
++            output.close();
++            good = output.good();
++        }
++        if (!good || std::rename(fresh.c_str(), path.c_str()) != 0) std::remove(fresh.c_str());
++    }
++    void touch() {
++        changed_ = true;
++        since_ = std::chrono::steady_clock::now();
++    }
++    void keep() {
++        if (changed_) write(store_, std::to_string(saved_[0]) + " " + std::to_string(saved_[1]) + " " + std::to_string(last_));
++        changed_ = false;
++    }
++
++    std::string file_, store_;
++    int steps_, route_ = -1, last_ = -1;
++    std::array<int, 2> saved_{-1, -1};
++    bool changed_ = false;
++    std::chrono::steady_clock::time_point since_{}, next_{};
++};
++
++// Notices devices that come and go. Music must not move to the speaker by itself, so a
++// thread of its own looks at the headphone socket and pauses MPD without waiting for the
++// screen: the speaker plays until then.
++class Watch {
++public:
++    enum class Change { None, HeadphonesOut, UsbOut, UsbIn };
++    Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store)
++        : root_(std::move(root)), mpd_(std::move(mpd)), socket_(root_, pin),
++          volumes_(std::move(volume), steps, std::move(store)), volumesKept_(volumes_.available()), thread_(&Watch::run, this) {}
++    ~Watch() {
++        stopping_ = true;
++        thread_.join();
++    }
++    bool usb() const { return usb_ > 0; }
++    bool keepsVolumes() const { return volumesKept_; }
++    Change poll(bool playing) {
++        // Seen before the thread paused, or the pause would hide that there was music.
++        if (pulled_.exchange(false)) return Change::HeadphonesOut;
++        playing_ = playing;
++        const auto now = std::chrono::steady_clock::now();
++        if (now < next_) return Change::None;
++        next_ = now + std::chrono::milliseconds(200);
++        const int usb = usbCard(root_) >= 0, before = usb_.exchange(usb);
++        return before == 1 && !usb ? Change::UsbOut : before == 0 && usb ? Change::UsbIn : Change::None;
++    }
++    bool wasPlaying() const { return interrupted_; }
++
++private:
++    void run() {
++        using namespace std::chrono;
++        int known = -1, look = -1;
++        auto since = steady_clock::now();
++        while (!stopping_) {
++            const int seen = socket_.read();
++            const auto now = steady_clock::now();
++            if (seen != look) {
++                look = seen;
++                since = now;
++            }
++            // Contacts bounce while a plug goes in. Coming out has to be noticed at once.
++            if (look != known && now - since >= (look == 1 ? milliseconds(300) : milliseconds(8))) {
++                // With a DAC in use the socket makes no difference.
++                if (known == 1 && look == 0 && usb_ != 1) {
++                    pause(false);
++                    interrupted_ = playing_.load();
++                    pulled_ = true;
++                }
++                known = look;
++                headphones = known;
++            }
++            // Headphones get their volume at the first contact, the speaker only after the pause.
++            if (usb_ != 1) {
++                const bool first = known < 0;
++                if (look == 1 || (look == 0 && known == 0)) {
++                    const bool lower = volumes_.use(look);
++                    // What waits in the buffers still has the old volume.
++                    if (lower && look == 1 && !first) pause(true);
++                }
++                volumes_.follow();
++            }
++            std::this_thread::sleep_for(milliseconds(look == 1 || look != known ? 5 : volumesKept_ ? 20 : 100));
++        }
++    }
++    // Going on right away empties the buffers and leaves a short gap.
++    void pause(bool goOn) const {
++        if (mpd_.empty()) return;
++        auto* connection = mpd_connection_new(mpd_.c_str(), 0, 1000);
++        if (!connection) return;
++        if (mpd_connection_get_error(connection) == MPD_ERROR_SUCCESS) {
++            bool playing = true;
++            if (goOn) {
++                auto* status = mpd_run_status(connection);
++                playing = status && mpd_status_get_state(status) == MPD_STATE_PLAY;
++                if (status) mpd_status_free(status);
++            }
++            if (playing && mpd_run_pause(connection, true) && goOn) mpd_run_pause(connection, false);
++        }
++        mpd_connection_free(connection);
++    }
++
++    std::string root_, mpd_;
++    Socket socket_;
++    Volumes volumes_;
++    const bool volumesKept_;
++    std::atomic<int> usb_{-1};
++    std::atomic<bool> stopping_{false}, playing_{false}, pulled_{false}, interrupted_{false};
++    std::chrono::steady_clock::time_point next_{};
++    std::thread thread_;
++};
++
++// Runs the port's script that asks the firmware to look for a DAC on the USB port.
++class UsbTool {
++public:
++    explicit UsbTool(std::string path) : path_(std::move(path)) {}
++    bool available() const { return !path_.empty(); }
++    bool running() {
++        if (pid_ > 0 && waitpid(pid_, nullptr, WNOHANG) != 0) pid_ = 0;
++        return pid_ > 0;
++    }
++    bool run(const char* verb) {
++        if (!available() || running()) return false;
++        std::string shell = "/bin/sh", name = verb;
++        char* args[] = {shell.data(), path_.data(), name.data(), nullptr};
++        if (posix_spawn(&pid_, shell.c_str(), nullptr, nullptr, args, environ) != 0) pid_ = 0;
++        return pid_ > 0;
++    }
++
++private:
++    std::string path_;
++    pid_t pid_ = 0;
++};
++}
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -424,8 +424,8 @@
+                 if (s.topArt == (i == 1)) note = "選択済み";
+             } else {
+                 label = settings[i];
+-                const std::array<std::string, 8> notes{orDash(s.output.name), "ReplayGain · " + orDash(p.replayGain),
+-                   "読み取り専用", s.topArt ? "上配置" : "左配置", s.canBlank ? "SELECT長押しで画面だけ消灯" : "本体の設定に従う",
++                const std::array<std::string, 8> notes{orDash(s.output.name) + (s.canFindUsb ? "（決定でUSB DACを探す）" : ""), "ReplayGain · " + orDash(p.replayGain),
++                   s.keepsVolumes ? "スピーカーとヘッドホンで別々に記憶" : "読み取り専用", s.topArt ? "上配置" : "左配置", s.canBlank ? "SELECT長押しで画面だけ消灯" : "本体の設定に従う",
+                    s.library.status.empty() ? "決定で音楽フォルダを読み直す" : s.library.status, "SDL2", "SELECT + START でも終了"};
+                 note = notes[i];
+             }
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -27,7 +27,7 @@
+     Page page = Page::Playing;
+     int focus = 0, category = -1, seekPreview = -1;
+     bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
+-    bool chooseReplayGain = false, canBlank = false;
++    bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false;
+     std::string query, composition, settingsNotice;
+     bool chooseLayout = false;
+     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs inside the build container: /project (ro), /sources (ro), /out (rw).
-# Codec libraries are linked statically; SDL2 and PulseAudio come from the device.
+# Codec libraries are linked statically; SDL2 comes from the device, and so do
+# PulseAudio and ALSA, of which a firmware may lack the first.
 set -euo pipefail
 umask 022
 
@@ -27,6 +28,10 @@ autotools() {
     (cd "$src/$1" && ./configure --host=$triplet --prefix="$prefix" \
         --disable-shared --enable-static "${@:2}" && make -j"$jobs" && make install)
 }
+for lib in 'libpulse pulse null' 'alsa asound abort'; do
+    # shellcheck disable=SC2086  # Three words each.
+    bash "$port/optional-lib.sh" $triplet $lib "$prefix"
+done
 autotools libogg
 autotools libvorbis --disable-docs --disable-examples --disable-oggtest
 autotools flac --disable-programs --disable-examples --disable-cpplibs --disable-doxygen-docs
@@ -69,11 +74,12 @@ meson setup "$src/libmpdclient/out" "$src/libmpdclient" --cross-file "$src/cross
     --libdir lib --buildtype release --default-library static
 meson install -C "$src/libmpdclient/out"
 
+for change in "$port"/patches/mpd/*.patch; do patch -d "$src/mpd" -p1 --fuzz=0 < "$change"; done
 meson setup "$src/mpd/out" "$src/mpd" --cross-file "$src/cross.ini" --prefix "$prefix" --libdir lib \
     --buildtype release --prefer-static -Db_ndebug=true -Dauto_features=disabled \
     -Dcpp_link_args='-static-libstdc++ -static-libgcc' \
     -Ddatabase=true -Dlocal_socket=true -Dtcp=false -Dhttpd=false -Dzeroconf=disabled -Dsystemd=disabled \
-    -Dinotify=true -Dflac=enabled -Dvorbis=enabled -Dffmpeg=enabled -Dpulse=enabled
+    -Dinotify=true -Dflac=enabled -Dvorbis=enabled -Dffmpeg=enabled -Dpulse=enabled -Dalsa=enabled
 meson compile -C "$src/mpd/out"
 
 cp -r /project/apps/gkd-dap-ui "$src/ui"
@@ -102,3 +108,4 @@ for bin in "$stage"/bin/*; do
     $triplet-readelf -d "$bin" | sed -n 's/.*Shared library: //p'
     $triplet-objdump -T "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
 done | tee "$stage/elf.txt"
+if grep -qE 'libpulse|libasound' "$stage/elf.txt"; then echo 'A sound library became mandatory' >&2; exit 1; fi
