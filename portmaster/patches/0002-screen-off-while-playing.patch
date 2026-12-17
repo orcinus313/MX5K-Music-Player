@@ -1,0 +1,192 @@
+--- a/src/blank.hpp
++++ b/src/blank.hpp
+@@ -0,0 +1,98 @@
++#pragma once
++
++#include "input.hpp"
++
++#include <chrono>
++#include <fstream>
++#include <set>
++#include <string>
++#include <utility>
++
++// Turns only the backlight off while music keeps playing. Holding SELECT blanks the
++// screen; the next player button lights it again and does nothing else.
++class Blank {
++public:
++    enum class Result { Pass, Drop, Woke };
++    explicit Blank(std::string directory)
++        : power_(directory.empty() ? "" : std::move(directory) + "/bl_power") {}
++    ~Blank() { light(); }
++    Blank(const Blank&) = delete;
++    Blank& operator=(const Blank&) = delete;
++
++    bool available() const { return !power_.empty(); }
++    // The firmware lights the panel itself after a suspend, so ask the device.
++    bool dark() {
++        if (off_ && read() == 0) off_ = false;
++        return off_;
++    }
++    void light() {
++        if (off_) write(0);
++        off_ = false;
++    }
++    Result filter(const SDL_Event& event) {
++        if (!available()) return Result::Pass;
++        if (event.type == SDL_CONTROLLERDEVICEREMOVED ||
++            (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
++            holding_ = false;
++            swallowed_.clear();
++            light();
++            return Result::Pass;
++        }
++        const bool pad = event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP;
++        const bool key = event.type == SDL_KEYDOWN || event.type == SDL_KEYUP;
++        if (!pad && !key)
++            return (event.type == SDL_TEXTINPUT || event.type == SDL_TEXTEDITING) && dark() ? Result::Drop : Result::Pass;
++        const std::pair<bool, int> code{pad, pad ? static_cast<int>(event.cbutton.button) :
++                                                   static_cast<int>(event.key.keysym.scancode)};
++        const bool select = pad && event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK;
++        if (event.type == SDL_CONTROLLERBUTTONUP || event.type == SDL_KEYUP) {
++            if (select) holding_ = false;
++            return swallowed_.erase(code) ? Result::Drop : Result::Pass;
++        }
++        // SELECT+START still leaves the app when SELECT was held long enough to blank.
++        // Light the screen first, or the v37 wake gate would take START for itself.
++        if (holding_ && pad && event.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
++            light();
++            return Result::Pass;
++        }
++        if (swallowed_.count(code)) return Result::Drop;
++        if (dark()) {
++            // Volume and other system keys reach the app too. They must not light the screen.
++            if (!select && inputAction(event) == Action::None) return Result::Drop;
++            holding_ = false;
++            swallowed_.insert(code);
++            light();
++            return Result::Woke;
++        }
++        holding_ = select;
++        if (select) since_ = std::chrono::steady_clock::now();
++        fired_ = false;
++        return Result::Pass;
++    }
++    // True once, when SELECT has been held long enough.
++    bool due() {
++        if (!holding_ || fired_ || std::chrono::steady_clock::now() - since_ < std::chrono::milliseconds(800))
++            return false;
++        return fired_ = true;
++    }
++    bool blank() {
++        write(powerDown);
++        off_ = read() == powerDown;
++        if (!off_) write(0);
++        return off_;
++    }
++
++private:
++    static constexpr int powerDown = 4;  // FB_BLANK_POWERDOWN, as the firmware's own suspend uses.
++    int read() const {
++        std::ifstream file(power_);
++        int value = -1;
++        return file >> value ? value : -1;
++    }
++    void write(int value) const { std::ofstream(power_) << value << '\n'; }
++
++    std::string power_;
++    bool off_ = false, holding_ = false, fired_ = false;
++    std::chrono::steady_clock::time_point since_{};
++    std::set<std::pair<bool, int>> swallowed_;
++};
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "wake.hpp"
++#include "blank.hpp"
+ #include <charconv>
+ #include "collections.hpp"
+ #include "input.hpp"
+@@ -33,7 +34,7 @@
+ }
+ struct Options {
+     std::string font, socket, capture, exercise, settings, history, pulse, battery, music, favoriteFile, playlistDir;
+-    std::string replaygainWorker, replaygainState, initProbe;
++    std::string replaygainWorker, replaygainState, initProbe, backlight;
+     std::vector<std::string> art;
+     int idleGraceMs = 0;
+     bool v37BacklightWake = false, updateLibrary = false;
+@@ -71,6 +72,7 @@
+         else if (key == "--capture") o.capture = value();
+         else if (key == "--exercise") o.exercise = value();
+         else if (key == "--update-library") o.updateLibrary = true;
++        else if (key == "--backlight") o.backlight = value();
+         else if (key == "--trace") o.trace = true;
+         else if (key == "--fullscreen") o.fullscreen = true;
+         else if (key == "--top-art") o.top = true;
+@@ -1071,7 +1073,11 @@
+         int lastDrawableWidth = 0, lastDrawableHeight = 0;
+         V37Screen panel(opts.v37BacklightWake, opts.trace);
+         WakeGate wakeGate;
++        Blank blank(opts.backlight);
++        app.screen.canBlank = blank.available();
+         auto dispatch = [&](SDL_Event event) {
++            const auto filtered = blank.filter(event);
++            if (filtered != Blank::Result::Pass) return filtered == Blank::Result::Woke;
+             if (panel.enabled()) {
+                 const bool controller = event.type == SDL_CONTROLLERBUTTONDOWN ||
+                                         event.type == SDL_CONTROLLERBUTTONUP;
+@@ -1139,12 +1145,21 @@
+             }
+             setInhibit(opts.idleGraceMs && app.screen.active && lastActivity != Clock::time_point::min() &&
+                        Clock::now() - lastActivity < std::chrono::milliseconds(opts.idleGraceMs));
++            if (blank.due() && app.screen.active && !blank.blank()) {
++                app.screen.notice = "画面を消灯できません";
++                dirty = true;
++            }
+             dirty = app.poll() || dirty;
+             if (panel.poll()) {
+                 nextPanelSample = Clock::time_point::min();
+                 dirty = true;
+             }
+             if (!dirty && !capture && !deferredFrame) continue;
++            if (blank.dark()) {
++                deferredFrame = true;
++                nextPanelSample = Clock::time_point::min();
++                continue;
++            }
+             if (panel.enabled() && Clock::now() >= nextPanelSample) {
+                 paintPower = panel.sample().power;
+                 nextPanelSample = Clock::now() + std::chrono::milliseconds(750);
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -343,7 +343,7 @@
+             } else {
+                 label = settings[i];
+                 const std::array<std::string, 8> notes{orDash(s.output.name), "ReplayGain · " + orDash(p.replayGain),
+-                   "読み取り専用", s.topArt ? "上配置" : "左配置", "本体の設定に従う",
++                   "読み取り専用", s.topArt ? "上配置" : "左配置", s.canBlank ? "SELECT長押しで画面だけ消灯" : "本体の設定に従う",
+                    s.library.status.empty() ? "決定で音楽フォルダを読み直す" : s.library.status, "SDL2", "SELECT + START でも終了"};
+                 note = notes[i];
+             }
+@@ -420,7 +420,8 @@
+     const std::string back = s.nativeLegends ? "A" : "B";
+     std::string hint;
+     if (s.page == Page::Playing)
+-        hint = confirm + " 決定   L/R 画面" + (s.simulated ? "" : "   X 停止") + "   Y レイアウト";
++        hint = confirm + " 決定   L/R 画面" + (s.simulated ? "" : "   X 停止") + "   Y レイアウト" +
++               (s.canBlank ? "   SELECT長押し 消灯" : "");
+     else if (s.page == Page::Queue)
+         hint = confirm + " 再生   Y 操作メニュー   ← 上へ   → 下へ   X 停止";
+     else hint = confirm + " 決定   " + back + " 戻る   L/R 画面" +
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -27,7 +27,7 @@
+     Page page = Page::Playing;
+     int focus = 0, category = -1, seekPreview = -1;
+     bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
+-    bool chooseReplayGain = false;
++    bool chooseReplayGain = false, canBlank = false;
+     std::string query, composition, settingsNotice;
+     bool chooseLayout = false;
+     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;

@@ -1,0 +1,409 @@
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -3,6 +3,7 @@
+ #include <SDL_image.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <sstream>
+@@ -130,13 +131,34 @@
+ }
+ 
+ View::View(SDL_Renderer* renderer, const std::string& font)
+-    : renderer_(renderer),
+-      fonts_{{Font(TTF_OpenFont(font.c_str(), 26), TTF_CloseFont),
+-              Font(TTF_OpenFont(font.c_str(), 36), TTF_CloseFont),
+-              Font(TTF_OpenFont(font.c_str(), 44), TTF_CloseFont),
+-              Font(TTF_OpenFont(font.c_str(), 62), TTF_CloseFont)}} {
+-    for (const auto& handle : fonts_)
+-        if (!handle) throw std::runtime_error(TTF_GetError());
++    : renderer_(renderer), fontPath_(font) {
++    fitScreen();
++}
++void View::fitScreen() {
++    int w = 0, h = 0;
++    if (SDL_GetRendererOutputSize(renderer_, &w, &h) != 0 || w <= 0 || h <= 0) {
++        if (fonts_[Tiny]) return;
++        w = 1600;
++        h = 1440;
++    }
++    if (w == outputWidth_ && h == outputHeight_) return;
++    outputWidth_ = w;
++    outputHeight_ = h;
++    small_ = std::min(w / 1600.0, h / 1440.0) < 0.6;
++    density_ = small_ ? std::min(w / 640.0, h / 480.0) : 1;
++    width_ = small_ ? static_cast<int>(std::lround(w / density_)) : 1600;
++    height_ = small_ ? static_cast<int>(std::lround(h / density_)) : 1440;
++    SDL_RenderSetLogicalSize(renderer_, width_, height_);
++    const std::array<int, 4> sizes = small_ ? std::array<int, 4>{18, 24, 22, 30} : std::array<int, 4>{26, 36, 44, 62};
++    for (std::size_t i = 0; i < sizes.size(); ++i) {
++        fonts_[i].reset(TTF_OpenFont(fontPath_.c_str(), static_cast<int>(std::lround(sizes[i] * density_))));
++        if (!fonts_[i]) throw std::runtime_error(TTF_GetError());
++    }
++}
++int View::measure(const std::string& value, Style style) {
++    int pixels = 0;
++    TTF_SizeUTF8(fonts_[style].get(), value.c_str(), &pixels, nullptr);
++    return static_cast<int>(std::lround(pixels / density_));
+ }
+ void View::box(SDL_Rect r, SDL_Color c) {
+     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
+@@ -144,7 +166,7 @@
+ }
+ void View::outline(SDL_Rect r, SDL_Color c) {
+     SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
+-    for (int i = 0; i < 4; ++i) {
++    for (int i = 0; i < (small_ ? 2 : 4); ++i) {
+         SDL_RenderDrawRect(renderer_, &r);
+         ++r.x; ++r.y; r.w -= 2; r.h -= 2;
+     }
+@@ -184,15 +206,16 @@
+     auto* font = fonts_[style].get();
+     auto remaining = validText(value, font);
+     for (unsigned i = 0; i < lines && !remaining.empty(); ++i) {
+-        auto line = fit(remaining, style, width, i + 1 == lines);
++        auto line = fit(remaining, style, static_cast<int>(width * density_), i + 1 == lines);
+         Surface surface(TTF_RenderUTF8_Blended(font, line.part.c_str(), color), SDL_FreeSurface);
+         if (surface) {
+             Texture tex(SDL_CreateTextureFromSurface(renderer_, surface.get()), SDL_DestroyTexture);
+-            const SDL_Rect dst{x, y, surface->w, surface->h};
++            const SDL_Rect dst{x, y, static_cast<int>(std::lround(surface->w / density_)),
++                               static_cast<int>(std::lround(surface->h / density_))};
+             if (tex) SDL_RenderCopy(renderer_, tex.get(), nullptr, &dst);
+         }
+         remaining = std::move(line.rest);
+-        y += TTF_FontLineSkip(font);
++        y += static_cast<int>(std::lround(TTF_FontLineSkip(font) / density_));
+     }
+ }
+ void View::button(SDL_Rect r, const std::string& label, bool focus, bool active, int glyph) {
+@@ -200,7 +223,11 @@
+     const auto ink = primary && active ? background : active ? textColor : muted;
+     box(r, primary && active ? accent : focus ? focusedColor : rowColor);
+     if (focus) outline(r, primary && active ? textColor : accent);
+-    const int x = r.x + 18, y = r.y + (r.h - 24) / 2;
++    const auto gap = small_ ? label.rfind(' ') : std::string::npos;
++    const std::string name = label.substr(0, gap);
++    const std::string state = gap == std::string::npos ? "" : label.substr(gap + 1);
++    const int x = small_ ? r.x + (r.w - 24) / 2 - (state.empty() ? 0 : 22) : r.x + 18;
++    const int y = small_ ? r.y + 7 : r.y + (r.h - 24) / 2;
+     const auto line = [&](int x0, int y0, int x1, int y1) {
+         SDL_SetRenderDrawColor(renderer_, ink.r, ink.g, ink.b, ink.a);
+         SDL_RenderDrawLine(renderer_, x + x0, y + y0, x + x1, y + y1);
+@@ -222,7 +249,10 @@
+         box({x + 5, y + 3, 5, 18}, ink);
+         box({x + 14, y + 3, 5, 18}, ink);
+     }
+-    text(label, r.x + 54, r.y + 22, r.w - 65, Tiny, ink);
++    if (small_) {
++        text(state, x + 30, y - 1, r.w, Tiny, ink);
++        text(name, r.x + std::max(2, (r.w - measure(name, Tiny)) / 2), r.y + 34, r.w - 4, Tiny, ink);
++    } else text(label, r.x + 54, r.y + 22, r.w - 65, Tiny, ink);
+ }
+ void View::artwork(SDL_Rect area, const Art& art) {
+     box(area, panel);
+@@ -236,7 +266,8 @@
+         return;
+     }
+     const int x = area.x + area.w / 2, y = area.y + area.h / 2;
+-    for (int radius : {110, 84, 58, 32}) {
++    for (double radius : {110, 84, 58, 32}) {
++        if (small_) radius *= std::min(1.0, area.h / 330.0);
+         for (int i = 0; i < 360; i += 2) {
+             const double angle = i * 0.0174532925199433;
+             SDL_SetRenderDrawColor(renderer_, 66, 116, 123, 255);
+@@ -245,8 +276,8 @@
+         }
+     }
+     box({x - 8, y - 8, 16, 16}, accent);
+-    text(art.status.empty() ? "アートなし" : art.status, area.x + 30, area.y + area.h - 60,
+-         area.w - 60, Tiny, muted);
++    text(art.status.empty() ? "アートなし" : art.status, area.x + (small_ ? 8 : 30),
++         area.y + area.h - (small_ ? 28 : 60), area.w - (small_ ? 16 : 60), Tiny, muted);
+ }
+ void View::playing(const Screen& s, const Playback& p, const Art& art) {
+     const SDL_Rect region = s.topArt ? SDL_Rect{504, 206, 592, 592} : SDL_Rect{62, 205, 678, 678};
+@@ -285,6 +316,43 @@
+         button({86 + i * 287, controlsY, 270, 82}, controls[i], s.focus == i + 1,
+                s.simulated || p.connected, i == 1 && p.playing ? 5 : i);
+ }
++void View::playingSmall(const Screen& s, const Playback& p, const Art& art) {
++    const int left = 12, span = width_ - 24, top = 78;
++    const int controlsY = height_ - 100, railY = controlsY - 18, timeY = railY - 34;
++    const std::string title = p.song.title.empty() ? "再生キューを選択" : p.song.title;
++    if (s.topArt) {
++        const int size = timeY - top - 76, y = top + size + 2;
++        artwork({(width_ - size) / 2, top, size, size}, art);
++        text(title, left, y, span, Title, textColor);
++        text(orDash(p.song.artist) + " · " + orDash(p.song.album), left, y + 43, span, Label, accent);
++    } else {
++        const int size = std::min(timeY - top - 8, width_ * 42 / 100);
++        artwork({left, top, size, size}, art);
++        const int x = left + size + 14, w = width_ - left - x;
++        text(title, x, top - 4, w, Title, textColor, 2);
++        text(orDash(p.song.artist), x, top + 84, w, Label, accent);
++        text(orDash(p.song.album), x, top + 116, w, Label, muted);
++        text("音源  " + sourceText(p), x, top + 158, w, Tiny, textColor);
++        text("MPD内部  " + orDash(p.decoded), x, top + 184, w, Tiny, muted);
++        text("出力レート（sink） " + orDash(s.output.rate), x, top + 210, w, Tiny, muted);
++    }
++    const unsigned shown = s.seekPreview >= 0 ? static_cast<unsigned>(s.seekPreview) : p.elapsed;
++    const double position = p.duration ? std::min(1.0, static_cast<double>(shown) / p.duration) : 0;
++    const std::string total = p.duration ? clockText(p.duration) : "—";
++    text(clockText(shown) + (s.seekPreview >= 0 ?
++         (s.nativeLegends ? "　B 確定 / A 取消" : "　A 確定 / B 取消") : ""), left + 6, timeY, span - 100, Tiny, textColor);
++    text(total, left + span - 6 - measure(total, Tiny), timeY, 100, Tiny, muted);
++    const SDL_Rect rail{left + 6, railY, span - 12, 8};
++    box(rail, lineColor);
++    box({rail.x, rail.y, static_cast<int>(rail.w * position), rail.h}, accent);
++    if (s.focus == 0) outline({rail.x - 5, rail.y - 5, rail.w + 10, rail.h + 10}, accent);
++    const std::array<std::string, 5> controls{"前曲", p.playing ? "一時停止" : "再生", "次曲",
++        p.shuffle ? "シャッフル ON" : "シャッフル OFF", p.repeat ? "リピート ON" : "リピート OFF"};
++    const int pitch = (span + 8) / 5;
++    for (int i = 0; i < 5; ++i)
++        button({left + i * pitch, controlsY, pitch - 8, 64}, controls[i], s.focus == i + 1,
++               s.simulated || p.connected, i == 1 && p.playing ? 5 : i);
++}
+ void View::rows(const Screen& s, const Playback& p) {
+     const int count = itemCount(s, p);
+     std::string header, detail;
+@@ -321,16 +389,30 @@
+         header = s.chooseReplayGain ? "ReplayGain" : s.chooseLayout ? "Now Playing の配置" : "設定";
+         detail = s.settingsNotice;
+     }
+-    text(header, 62, 172, 1450, Title, textColor);
+-    text(detail, 62, 265, 1450, Body, muted);
+-    if (!count) text("項目がありません", 62, 402, 1450, Label, muted);
+-    const int first = rowStart(s.focus, count);
+-    for (int i = first; i < std::min(first + 8, count); ++i) {
+-        const SDL_Rect r{62, 358 + (i - first) * 113, 1476, 97};
++    const int span = small_ ? width_ - 24 : 1476;
++    // Never more rows than rowStart() covers, for which the thumbnails are loaded.
++    const int visible = small_ ? std::clamp((height_ - 146) / 64, 3, 8) : 8;
++    const int first = small_ ? std::clamp(s.focus - (visible - 3), 0, std::max(0, count - visible)) :
++                               rowStart(s.focus, count);
++    if (small_) {
++        const std::string place = count > visible ? std::to_string(s.focus + 1) + " / " + std::to_string(count) : "";
++        const int placeWidth = place.empty() ? 0 : measure(place, Tiny) + 16;
++        text(header, 12, 47, span, Title, textColor);
++        text(detail, 12, 88, span - placeWidth, Tiny, muted);
++        if (!place.empty()) text(place, 12 + span - placeWidth + 16, 88, placeWidth, Tiny, accent);
++        if (!count) text("項目がありません", 12, 136, span, Label, muted);
++    } else {
++        text(header, 62, 172, 1450, Title, textColor);
++        text(detail, 62, 265, 1450, Body, muted);
++        if (!count) text("項目がありません", 62, 402, 1450, Label, muted);
++    }
++    for (int i = first; i < std::min(first + visible, count); ++i) {
++        const SDL_Rect r = small_ ? SDL_Rect{12, 116 + (i - first) * 64, span, 60} :
++                                    SDL_Rect{62, 358 + (i - first) * 113, 1476, 97};
+         box(r, s.focus == i ? focusedColor : rowColor);
+         if (s.focus == i) outline(r, accent);
+-        int x = r.x + 39;
+-        int width = 1370;
++        int x = r.x + (small_ ? 16 : 39);
++        int width = small_ ? span - 28 : 1370;
+         std::string label, note;
+         if (s.page == Page::Settings) {
+             if (s.chooseReplayGain) {
+@@ -352,9 +434,15 @@
+             label = song.title;
+             note = song.artist;
+             if (song.id == p.song.id) {
+-                box({r.x + 16, r.y + 26, 8, 46}, accent);
+-                text("現在曲", 1350, r.y + 22, 130, Tiny, accent);
+-                width = 1200;
++                if (small_) {
++                    box({r.x + 6, r.y + 12, 4, 36}, accent);
++                    text("現在曲", r.x + span - 66, r.y + 17, 60, Tiny, accent);
++                    width = span - 92;
++                } else {
++                    box({r.x + 16, r.y + 26, 8, 46}, accent);
++                    text("現在曲", 1350, r.y + 22, 130, Tiny, accent);
++                    width = 1200;
++                }
+             }
+         } else if (s.category < 0) label = categories[i];
+         else if (s.category == Playlists) {
+@@ -371,7 +459,8 @@
+                    group.detail + " · " + std::to_string(group.tracks.size()) + " 曲";
+             if (!group.folder.empty()) note += " · 保存先 " + group.folder;
+             if (!group.folder.empty()) {
+-                const SDL_Rect image{r.x + 15, r.y + 10, 76, 76};
++                const SDL_Rect image = small_ ? SDL_Rect{r.x + 6, r.y + 6, 48, 48} :
++                                                SDL_Rect{r.x + 15, r.y + 10, 76, 76};
+                 box(image, panel);
+                 const auto found = s.covers.find(group.cover);
+                 if (found != s.covers.end() && found->second) {
+@@ -379,43 +468,63 @@
+                     const auto dest = contain(found->second->w, found->second->h, image);
+                     if (tex) SDL_RenderCopy(renderer_, tex.get(), nullptr, &dest);
+                 } else {
+-                    outline({image.x + 22, image.y + 22, 32, 32}, lineColor);
+-                    box({image.x + 35, image.y + 35, 6, 6}, accent);
++                    const int inset = small_ ? 12 : 22, dot = small_ ? 4 : 6;
++                    outline({image.x + inset, image.y + inset, image.w - 2 * inset, image.h - 2 * inset}, lineColor);
++                    box({image.x + (image.w - dot) / 2, image.y + (image.h - dot) / 2, dot, dot}, accent);
+                 }
+-                x = r.x + 114;
+-                width = 1030;
+-                if (s.category == Recent) text(dateLabel(group.added), 1220, r.y + 26, 280, Tiny, accent);
++                x = r.x + (small_ ? 64 : 114);
++                width = small_ ? span - 74 : 1030;
++                if (s.category == Recent && small_) note = dateLabel(group.added) + " · " + note;
++                else if (s.category == Recent) text(dateLabel(group.added), 1220, r.y + 26, 280, Tiny, accent);
+             }
+         } else if (const auto* track = libraryTrack(s, i)) {
+             label = track->title;
+             note = orDash(track->artist) + " · " + track->uri;
+         }
+-        text(label, x, r.y + 8, width, Body, textColor);
+-        text(note, x, r.y + 58, width, Tiny, muted);
++        text(label, x, r.y + (!small_ ? 8 : note.empty() ? 12 : 0), width, Body, textColor);
++        text(note, x, r.y + (small_ ? 32 : 58), width, Tiny, muted);
+     }
+ }
+ void View::draw(const Screen& s, const Playback& p, const Art& art) {
+-    box({0, 0, 1600, 1440}, background);
++    fitScreen();
++    box({0, 0, width_, height_}, background);
+     for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
++        if (small_) {
++            const int pitch = (width_ - 18) / 4;
++            const SDL_Rect tab{12 + i * pitch, 6, pitch - 6, 38};
++            const bool current = i == static_cast<int>(s.page);
++            box(tab, current ? focusedColor : panel);
++            if (current) box({tab.x, tab.y + 35, tab.w, 3}, accent);
++            text(tabs[i], tab.x + std::max(4, (tab.w - measure(tabs[i], Label)) / 2), tab.y + 2, tab.w - 8, Label, textColor);
++            continue;
++        }
+         const SDL_Rect rect{62 + i * 375, 44, 350, 88};
+         box(rect, i == static_cast<int>(s.page) ? focusedColor : panel);
+         if (i == static_cast<int>(s.page)) box({rect.x, rect.y + 83, rect.w, 5}, accent);
+         text(tabs[i], rect.x + 22, rect.y + 16, rect.w - 44, Body, textColor);
+     }
+     if (s.page == Page::Playing) {
++        if (small_) {
++            const auto& gain = s.output.streamGain;
++            text("音量 " + orDash(s.output.volume) + "   ミュート " + orDash(s.output.mute) + "   バッテリー " +
++                 orDash(s.output.battery) + (gain.empty() || gain == "100%" ? "" : "   MPDストリーム " + gain) +
++                 "   " + orDash(s.output.name), 12, 48, width_ - 24, Tiny, muted);
++            playingSmall(s, p, art);
++        } else {
+         text("出力先 " + orDash(s.output.name) + "    音量 " + orDash(s.output.volume) +
+              "    ミュート " + orDash(s.output.mute) + "    バッテリー " + orDash(s.output.battery),
+              62, 153, 1450, Tiny, muted);
+         playing(s, p, art);
++        }
+     }
+     else rows(s, p);
+-    box({62, 1316, 1476, 2}, lineColor);
++    if (!small_) box({62, 1316, 1476, 2}, lineColor);
+     std::string footer = s.simulated ? "デモ" : (p.connected ? "MPD 接続済み" : "MPD 未接続");
+     if (!s.simulated && !p.notice.empty() && p.connected) footer = p.notice;
+     if (!s.notice.empty()) footer = s.notice;
+     else if (s.page == Page::Playing && !s.output.streamGain.empty() && s.output.streamGain != "100%")
+         footer += "   MPDストリーム " + s.output.streamGain;
+-    text(footer, 62, 1338, 1450, Tiny, muted);
++    if (!small_) text(footer, 62, 1338, 1450, Tiny, muted);
+     const std::string confirm = s.nativeLegends ? "B" : "A";
+     const std::string back = s.nativeLegends ? "A" : "B";
+     std::string hint;
+@@ -426,8 +535,14 @@
+         hint = confirm + " 再生   Y 操作メニュー   ← 上へ   → 下へ   X 停止";
+     else hint = confirm + " 決定   " + back + " 戻る   L/R 画面" +
+                 (s.page == Page::Library ? "   Y 操作メニュー" : "");
+-    text(hint, 62, 1382, 1450, Tiny, muted);
+-    if (s.overlay.kind != OverlayKind::None) overlay(s);
++    if (small_) {
++        // One line has to do: anything worth telling takes the place of the button hints.
++        const bool told = !s.notice.empty() || (!s.simulated && (!p.connected || !p.notice.empty()));
++        text(told ? footer : hint, 12, height_ - 30, width_ - 24, Tiny, told ? accent : muted);
++    } else text(hint, 62, 1382, 1450, Tiny, muted);
++    if (s.overlay.kind == OverlayKind::None) return;
++    if (small_) overlaySmall(s);
++    else overlay(s);
+ }
+ bool View::capture(const std::string& path) {
+     int w = 0, h = 0;
+@@ -468,6 +583,54 @@
+     return keys;
+ }
+ 
++void View::overlaySmall(const Screen& s) {
++    const auto& o = s.overlay;
++    const std::string confirm = s.nativeLegends ? "B" : "A";
++    const std::string back = s.nativeLegends ? "A" : "B";
++    const int left = 20, span = width_ - 40, hintY = height_ - 38;
++    box({0, 0, width_, height_}, background);
++    outline({6, 6, width_ - 12, height_ - 12}, accent);
++    text(o.title, left, 10, span, Body, textColor);
++    const auto list = [&](int top, int bottom) {
++        const int count = static_cast<int>(o.items.size()), visible = std::max(1, (bottom - top) / 48);
++        const int first = std::clamp(o.focus - visible / 2, 0, std::max(0, count - visible));
++        for (int i = first; i < std::min(first + visible, count); ++i) {
++            const SDL_Rect r{left, top + (i - first) * 48, span, 43};
++            box(r, i == o.focus ? focusedColor : rowColor);
++            if (i == o.focus) outline(r, accent);
++            text(o.items[i], r.x + 14, r.y + 5, r.w - 28, Label, textColor);
++        }
++    };
++    if (o.kind == OverlayKind::Menu) {
++        list(52, hintY - 4);
++        text(confirm + " 決定   " + back + " 戻る", left, hintY, span, Tiny, muted);
++        return;
++    }
++    if (o.kind == OverlayKind::ReplayGain) {
++        text(o.warning, left, 46, span, Tiny, accent, 2);
++        list(102, hintY - 112);
++        text(o.value, left, hintY - 106, span, Tiny, accent);
++        text(o.composition, left, hintY - 80, span, Tiny, textColor, 3);
++        text(confirm + " 決定   " + back + " 戻る", left, hintY, span, Tiny, muted);
++        return;
++    }
++    static const std::array<const char*, 4> modes{"ひらがな", "カタカナ", "英数字", "記号"};
++    box({left, 46, span, 38}, rowColor);
++    text(o.value + o.composition + "│", left + 10, 47, span - 20, Body, textColor);
++    text(o.warning.empty() ? modes[o.keyboard] : o.warning, left, 86, span, Tiny, o.warning.empty() ? muted : accent);
++    const auto keys = keyboardKeys(o.keyboard);
++    const int lines = std::max(1, (static_cast<int>(keys.size()) + keyboardColumns - 1) / keyboardColumns);
++    const int pitchX = span / keyboardColumns, pitchY = std::min(44, (hintY - 4 - 114) / lines);
++    for (int i = 0; i < static_cast<int>(keys.size()); ++i) {
++        if (keys[i].empty()) continue;
++        const SDL_Rect key{left + i % keyboardColumns * pitchX, 114 + i / keyboardColumns * pitchY, pitchX - 4, pitchY - 4};
++        box(key, o.focus == i ? focusedColor : rowColor);
++        if (o.focus == i) outline(key, accent);
++        text(keys[i], key.x + std::max(2, (key.w - measure(keys[i], Tiny)) / 2), key.y + (key.h - 26) / 2,
++             key.w, Tiny, textColor);
++    }
++    text(confirm + " 入力   " + back + " 取消   Y 文字種", left, hintY, span, Tiny, muted);
++}
+ void View::overlay(const Screen& s) {
+     const auto& o = s.overlay;
+     const std::string confirm = s.nativeLegends ? "B" : "A";
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -71,9 +71,20 @@
+     void artwork(SDL_Rect, const Art&);
+     void rows(const Screen&, const Playback&);
+     void overlay(const Screen&);
++    // Screens on which the 1600x1440 design would shrink too far get their own layout.
++    // It is drawn on a canvas of at least 640x480 that has the shape of the screen.
++    void fitScreen();
++    int measure(const std::string& value, Style style);
++    void playingSmall(const Screen&, const Playback&, const Art&);
++    void overlaySmall(const Screen&);
+ 
+     SDL_Renderer* renderer_;
+-    std::array<Font, 4> fonts_;
++    std::string fontPath_;
++    bool small_ = false;
++    int width_ = 1600, height_ = 1440, outputWidth_ = 0, outputHeight_ = 0;
++    double density_ = 1;  // Font pixels per canvas unit.
++    std::array<Font, 4> fonts_{{Font(nullptr, TTF_CloseFont), Font(nullptr, TTF_CloseFont),
++                                Font(nullptr, TTF_CloseFont), Font(nullptr, TTF_CloseFont)}};
+     Surface shownArt_;
+     Texture cover_{nullptr, SDL_DestroyTexture};
+ };

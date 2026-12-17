@@ -1,0 +1,31 @@
+{
+  "version": 4,
+  "name": "gkdmusic.zip",
+  "items": [
+    "GKD Music Player.sh",
+    "gkdmusic"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "GKD Music Player",
+    "porter": [],
+    "desc": "Local music player with a Japanese interface for the GKD 350H Ultra. Plays FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV and AIFF files.",
+    "desc_md": null,
+    "inst": "Ready to run. Put music in the roms/music folder, or name another folder in gkdmusic/conf/config.ini.",
+    "inst_md": null,
+    "genres": [
+      "other"
+    ],
+    "image": null,
+    "rtr": true,
+    "exp": true,
+    "runtime": [],
+    "store": [],
+    "availability": "full",
+    "reqs": [],
+    "arch": [
+      "aarch64"
+    ],
+    "min_glibc": ""
+  }
+}

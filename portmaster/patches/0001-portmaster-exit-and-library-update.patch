@@ -1,0 +1,122 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -36,7 +36,7 @@
+     std::string replaygainWorker, replaygainState, initProbe;
+     std::vector<std::string> art;
+     int idleGraceMs = 0;
+-    bool v37BacklightWake = false;
++    bool v37BacklightWake = false, updateLibrary = false;
+     bool trace = false, fullscreen = false, top = false, software = false;
+ };
+ Options options(int argc, char** argv) {
+@@ -70,6 +70,7 @@
+         else if (key == "--replaygain-state") o.replaygainState = value();
+         else if (key == "--capture") o.capture = value();
+         else if (key == "--exercise") o.exercise = value();
++        else if (key == "--update-library") o.updateLibrary = true;
+         else if (key == "--trace") o.trace = true;
+         else if (key == "--fullscreen") o.fullscreen = true;
+         else if (key == "--top-art") o.top = true;
+@@ -208,11 +209,21 @@
+                 }), controllers.end());
+         }
+         if (e.type == SDL_WINDOWEVENT) {
+-            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) screen.active = false;
++            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) screen.active = selectHeld = false;
+             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) screen.active = true;
+             return true;
+         }
++        if (e.type == SDL_CONTROLLERBUTTONUP && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
++            selectHeld = false;
+         if (e.type == SDL_CONTROLLERBUTTONDOWN && !screen.active) return false;
++        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
++            selectHeld = true;
++        // Holding SELECT and pressing START leaves the app from any page.
++        if (e.type == SDL_CONTROLLERBUTTONDOWN && selectHeld &&
++            e.cbutton.button == SDL_CONTROLLER_BUTTON_START) {
++            quitting = true;
++            return false;
++        }
+         if (screen.overlay.kind == OverlayKind::Name) {
+             auto& editor = screen.overlay;
+             if (e.type == SDL_TEXTINPUT) {
+@@ -329,6 +340,10 @@
+             if (!screen.playlist.empty() && playback.connected &&
+                 std::find(playback.playlists.begin(), playback.playlists.end(), screen.playlist) == playback.playlists.end())
+                 screen.playlist.clear();
++            if (opts.updateLibrary && !updateRequested && playback.connected) {
++                updateRequested = true;
++                player->send({Operation::Update});
++            }
+             if (previousUri != playback.song.uri) screen.seekPreview = -1;
+             if (opts.art.empty() && previousUri != playback.song.uri) {
+                 art = {};
+@@ -776,6 +791,14 @@
+                 screen.focus = screen.topArt ? 1 : 0;
+                 return true;
+             }
++            if (a == Action::Confirm && screen.focus == 5) {
++                request({Operation::Update});
++                return true;
++            }
++            if (a == Action::Confirm && screen.focus == 7) {
++                quitting = true;
++                return true;
++            }
+         }
+         if (screen.page == Page::Library) {
+             if (screen.category == Playlists && a == Action::Back && !screen.playlist.empty()) {
+@@ -869,6 +892,7 @@
+     ReplayGain replaygain;
+     std::string thumbActive;
+     unsigned libraryRevision = 0, outputRevision = 0;
++    bool selectHeld = false, updateRequested = false;
+     std::vector<Controller> controllers;
+     std::array<int, 4> focus{};
+     std::size_t artIndex = 0;
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -179,6 +179,7 @@
+     case Operation::PlayNext: return appendSongs(c, cmd.uris, status, true);
+     case Operation::Clear:
+         return cmd.version == mpd_status_get_queue_version(status) && mpd_run_clear(c);
++    case Operation::Update: return mpd_run_update(c, nullptr) != 0;
+     case Operation::Remove: return mpd_run_delete_id(c, cmd.value);
+     case Operation::Up:
+     case Operation::Down: {
+--- a/src/player.hpp
++++ b/src/player.hpp
+@@ -9,7 +9,7 @@
+ #include <vector>
+ 
+ enum class Operation { Toggle, Stop, Previous, Next, Seek, Shuffle, Repeat, PlayId, PlayUri, Remove, Up, Down,
+-    Append, PlayNext, Clear, ReplayGain, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
++    Append, PlayNext, Clear, ReplayGain, Update, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
+     DeletePlaylist, AddToPlaylist, RemoveFromPlaylist, MovePlaylistSong, PlayPlaylist };
+ struct Command {
+     Operation operation;
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -14,8 +14,8 @@
+                     muted{171, 190, 208, 255}, accent{107, 219, 195, 255},
+                     focusedColor{36, 73, 78, 255}, lineColor{51, 71, 89, 255};
+ const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
+-const std::array<std::string, 7> settings{"音声出力", "再生設定", "音量設定", "画面設定",
+-                                          "電源管理", "ライブラリ更新", "システム情報"};
++const std::array<std::string, 8> settings{"音声出力", "再生設定", "音量設定", "画面設定",
++                                          "電源管理", "ライブラリ更新", "システム情報", "アプリを終了"};
+ const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
+     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
+ const std::array<Song, 4> libraryDemo{{
+@@ -342,8 +342,9 @@
+                 if (s.topArt == (i == 1)) note = "選択済み";
+             } else {
+                 label = settings[i];
+-                const std::array<std::string, 7> notes{orDash(s.output.name), "ReplayGain · " + orDash(p.replayGain),
+-                   "読み取り専用", s.topArt ? "上配置" : "左配置", "未実装", "MPD側で更新", "SDL2"};
++                const std::array<std::string, 8> notes{orDash(s.output.name), "ReplayGain · " + orDash(p.replayGain),
++                   "読み取り専用", s.topArt ? "上配置" : "左配置", "本体の設定に従う",
++                   s.library.status.empty() ? "決定で音楽フォルダを読み直す" : s.library.status, "SDL2", "SELECT + START でも終了"};
+                 note = notes[i];
+             }
+         } else if (s.page == Page::Queue) {

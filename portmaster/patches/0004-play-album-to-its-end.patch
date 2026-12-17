@@ -1,0 +1,107 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -544,6 +544,21 @@
+             option(Choice::AddAlbumToList, "アルバム全曲をプレイリストに追加");
+         }
+     }
++    // Inside an album, playback goes on to its last song. Elsewhere only the song itself is played.
++    void playTrack(const std::string& uri) {
++        Command cmd{Operation::PlayUri, 0, uri};
++        if (const auto* album = currentGroup(screen); album && !album->folder.empty()) {
++            for (const auto index : album->tracks) {
++                const auto& item = screen.library.catalog->tracks[index].uri;
++                if (item == uri) {
++                    cmd.operation = Operation::PlayAlbum;
++                    cmd.value = static_cast<int>(cmd.uris.size());
++                }
++                cmd.uris.push_back(item);
++            }
++        }
++        request(std::move(cmd));
++    }
+     void choose(Choice choice, std::string selected) {
+         closeOverlay();
+         Command cmd{Operation::Stop};
+@@ -558,6 +573,7 @@
+         case Choice::Cancel: return;
+         case Choice::Send: request(std::move(pending)); return;
+         case Choice::Play:
++            if (menuQueueId < 0 && menuPosition < 0) { playTrack(cmd.uri); return; }
+             cmd.operation = menuQueueId >= 0 ? Operation::PlayId :
+                             menuPosition >= 0 ? Operation::PlayPlaylist : Operation::PlayUri;
+             break;
+@@ -867,7 +883,7 @@
+                     return true;
+                 }
+                 if (const auto* track = libraryTrack(screen, screen.focus))
+-                    if (playback.connected) player->send({Operation::PlayUri, 0, track->uri});
++                    playTrack(track->uri);
+                 return true;
+             }
+         }
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -9,6 +9,7 @@
+ #include <mpd/client.h>
+ 
+ #include <algorithm>
++#include <climits>
+ #include <chrono>
+ #include <fstream>
+ #include <memory>
+@@ -148,6 +149,25 @@
+     default: return false;
+     }
+ }
++// Makes the album the whole queue and starts at the chosen song, so that playback runs to
++// the end of the album, and the next start begins with its first song.
++bool playAlbum(mpd_connection* c, const Command& cmd, const std::vector<Song>& queue) {
++    if (cmd.value < 0 || cmd.value >= static_cast<int>(cmd.uris.size())) return false;
++    const bool loaded = std::equal(queue.begin(), queue.end(), cmd.uris.begin(), cmd.uris.end(),
++                                   [](const Song& song, const std::string& uri) { return song.uri == uri; });
++    if (!loaded) {
++        // The old queue goes only after every song of the album has been accepted.
++        const auto old = static_cast<unsigned>(queue.size());
++        for (const auto& uri : cmd.uris) {
++            if (mpd_run_add_id(c, uri.c_str()) >= 0) continue;
++            if (mpd_connection_clear_error(c)) mpd_run_delete_range(c, old, UINT_MAX);
++            return false;
++        }
++        if (!mpd_run_stop(c) || (old && !mpd_run_delete_range(c, 0, old))) return false;
++    } else if (!mpd_run_stop(c)) return false;
++    // Starting from a stop puts the chosen song first in the shuffle order too.
++    return mpd_run_play_pos(c, static_cast<unsigned>(cmd.value));
++}
+ bool apply(mpd_connection* c, const Command& cmd, const mpd_status* status,
+            const std::vector<Song>& queue) {
+     switch (cmd.operation) {
+@@ -175,6 +195,7 @@
+         const int id = mpd_run_add_id(c, cmd.uri.c_str());
+         return id >= 0 && mpd_run_play_id(c, id);
+     }
++    case Operation::PlayAlbum: return playAlbum(c, cmd, queue);
+     case Operation::Append: return appendSongs(c, cmd.uris, status, false);
+     case Operation::PlayNext: return appendSongs(c, cmd.uris, status, true);
+     case Operation::Clear:
+@@ -312,7 +333,9 @@
+                                           apply(c, command, status.get(), queue);
+             if (!success) {
+                 if (message.empty()) {
+-                    message = (command.uris.size() > 1 || command.operation == Operation::PlayPlaylist) ?
++                    message = command.operation == Operation::PlayAlbum ?
++                        "アルバムを再生できません。ライブラリを更新してください" :
++                        (command.uris.size() > 1 || command.operation == Operation::PlayPlaylist) ?
+                         "一部だけ反映された可能性があります。一覧を確認してください" :
+                         "MPD 操作を完了できませんでした";
+                 }
+--- a/src/player.hpp
++++ b/src/player.hpp
+@@ -9,7 +9,7 @@
+ #include <vector>
+ 
+ enum class Operation { Toggle, Stop, Previous, Next, Seek, Shuffle, Repeat, PlayId, PlayUri, Remove, Up, Down,
+-    Append, PlayNext, Clear, ReplayGain, Update, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
++    Append, PlayNext, Clear, ReplayGain, Update, PlayAlbum, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
+     DeletePlaylist, AddToPlaylist, RemoveFromPlaylist, MovePlaylistSong, PlayPlaylist };
+ struct Command {
+     Operation operation;
