@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(gkd-dap-ui LANGUAGES CXX)
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl2>=2.0.18 SDL2_image SDL2_ttf>=2.0.18)
+pkg_check_modules(MPD REQUIRED IMPORTED_TARGET libmpdclient=2.26)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
+add_executable(gkd-dap-ui src/main.cpp src/input.cpp src/player.cpp src/media.cpp src/view.cpp src/library.cpp src/storage.cpp src/output.cpp src/collections.cpp src/wake.cpp src/replaygain.cpp)
+target_compile_features(gkd-dap-ui PRIVATE cxx_std_17)
+target_compile_options(gkd-dap-ui PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(gkd-dap-ui PRIVATE PkgConfig::SDL PkgConfig::MPD PkgConfig::PULSE Threads::Threads)
+set_target_properties(gkd-dap-ui PROPERTIES SKIP_BUILD_RPATH TRUE INSTALL_RPATH "")
+
