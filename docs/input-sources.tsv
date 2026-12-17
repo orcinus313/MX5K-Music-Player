@@ -1,0 +1,8 @@
+file	url
+buildroot-2026.08.2.tar.xz	https://buildroot.org/downloads/buildroot-2026.08.2.tar.xz
+linux-6.18.65.tar.xz	https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.65.tar.xz
+u-boot-v2026.04.github.tar.gz	https://codeload.github.com/u-boot/u-boot/tar.gz/refs/tags/v2026.04
+tf-a-v2.14.0.tar.gz	https://codeload.github.com/ARM-software/arm-trusted-firmware/tar.gz/refs/tags/v2.14.0
+rkbin-rk3576_ddr_lp4_2112MHz_lp5_2736MHz_v1.13.bin	https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/bin/rk35/rk3576_ddr_lp4_2112MHz_lp5_2736MHz_v1.13.bin
+rkbin-LICENSE	https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c/LICENSE
+cmake-4.3.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl	https://files.pythonhosted.org/packages/63/cd/1008be054420fd759b73d3328326d047ea693c3910a55cb2a597d911baee/cmake-4.3.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl

@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+printf 'GKD_PHASE4C_ROOT '
+awk '$2 == "/" { print $1, $2, $3, $4 }' /proc/mounts
+awk '$2 == "/" && $3 == "squashfs" && $4 ~ /^ro(,|$)/ { ok=1 } END { exit !ok }' /proc/mounts || exit 1
+cmdline=$(cat /proc/cmdline)
+case " $cmdline " in
+  *" gkd.dap=guest "*)
+    grep -aq 'linux,dummy-virt' /sys/firmware/devicetree/base/compatible || exit 1
+    case " $cmdline " in *" root=/dev/vda "*) ;; *) exit 1;; esac
+    expected_root=/sys/class/block/vda/dev
+    data=/dev/vdb
+    uuid=6156ea51-384c-5572-9896-0953b94c75b4
+    driver=dummy ;;
+  *" gkd.dap=local "*)
+    grep -aq 'gamekiddy,gkd-atom' /sys/firmware/devicetree/base/compatible || exit 1
+    case " $cmdline " in *" root=PARTUUID=474b440c-02 "*) ;; *) exit 1;; esac
+    [ "$(cat /sys/block/mmcblk0/device/type)" = SD ] || exit 1
+    grep -qx 'PARTN=2' /sys/class/block/mmcblk0p2/uevent || exit 1
+    grep -qx 'PARTN=3' /sys/class/block/mmcblk0p3/uevent || exit 1
+    [ -c /dev/dri/card0 ] || exit 1
+    expected_root=/sys/class/block/mmcblk0p2/dev
+    data=/dev/mmcblk0p3
+    uuid=55b2b957-6a11-51ce-a810-ad4be3669fde
+    driver=kmsdrm ;;
+  *)
+    echo GKD_PHASE4C_HARDWARE_GATED
+    exit 0 ;;
+esac
+mounted_root=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo)
+[ "$mounted_root" = "$(cat "$expected_root")" ] || { echo GKD_PHASE4C_ROOT_DEVICE_MISMATCH; exit 1; }
+for attempt in 1 2 3 4 5; do
+    [ -b "$data" ] && break
+    sleep 1
+done
+[ -b "$data" ] || exit 1
+attributes=$(blkid "$data")
+case "$attributes" in *" UUID=\"$uuid\""*) ;; *) echo GKD_PHASE4C_DATA_UUID_MISMATCH; exit 1;; esac
+mount -t ext4 -o rw,nosuid,nodev,noexec "$data" /data
+if [ ! -e /data/dap ] && [ ! -L /data/dap ]; then
+    install -d -m 0700 -o gkddap -g gkddap /data/dap
+fi
+[ ! -L /data/dap ] && [ "$(ls -nd /data/dap | awk '{print $3 ":" $4}')" = "1200:1200" ] || exit 1
+dbus-uuidgen > /run/gkd-machine-id
+mount --bind /run/gkd-machine-id /etc/machine-id
+install -d -m 0700 -o gkddap -g gkddap /run/gkd
+exec su -s /bin/sh gkddap -c "/usr/sbin/gkd-services $driver"

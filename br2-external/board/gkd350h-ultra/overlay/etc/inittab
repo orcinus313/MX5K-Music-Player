@@ -1,0 +1,6 @@
+::sysinit:/bin/mount -t proc proc /proc
+::sysinit:/bin/mount -t sysfs sysfs /sys
+::sysinit:/bin/mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+::sysinit:/usr/sbin/gkd-phase4a-diag
+::shutdown:/bin/sync
+::shutdown:/bin/umount -a -r

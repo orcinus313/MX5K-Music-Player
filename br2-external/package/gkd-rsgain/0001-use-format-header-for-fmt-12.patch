@@ -1,0 +1,57 @@
+Adapt rsgain 3.4 to fmt 12, where format() is declared in format.h.
+
+--- a/src/easymode.cpp
++++ b/src/easymode.cpp
+@@ -19,7 +19,7 @@
+ #endif
+ #include <ini.h>
+ #include <getopt.h>
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ #include <fmt/chrono.h>
+ 
+ #include <config.h>
+--- a/src/easymode.hpp
++++ b/src/easymode.hpp
+@@ -6,7 +6,7 @@
+ #include <mutex>
+ #include <filesystem>
+ #include <condition_variable>
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ #include "scan.hpp"
+ 
+ class WorkerThread {
+--- a/src/output.cpp
++++ b/src/output.cpp
+@@ -48,7 +48,7 @@
+ #include <sys/ioctl.h>
+ #endif
+ 
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ #include "output.hpp"
+ #include "config.h"
+ 
+--- a/src/output.hpp
++++ b/src/output.hpp
+@@ -49,7 +49,7 @@
+ 
+ #include <string>
+ #include <string_view>
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ 
+ #define COLOR_GREEN	"[1;32m"
+ #define COLOR_YELLOW	"[1;33m"
+--- a/src/rsgain.cpp
++++ b/src/rsgain.cpp
+@@ -46,7 +46,7 @@
+ }
+ #include <taglib/taglib.h>
+ #include <ebur128.h>
+-#include <fmt/core.h>
++#include <fmt/format.h>
+ 
+ #include "rsgain.hpp"
+ #include "tag.hpp"

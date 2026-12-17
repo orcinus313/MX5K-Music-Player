@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+
+#include "rk3576-u-boot.dtsi"
+
+&{/chosen} {
+	u-boot,spl-boot-order = &sdmmc;
+};

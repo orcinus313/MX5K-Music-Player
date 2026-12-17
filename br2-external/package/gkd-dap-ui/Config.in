@@ -1,0 +1,18 @@
+config BR2_PACKAGE_GKD_DAP_UI
+	bool "GKD-DAP UI (local source)"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_PACKAGE_PULSEAUDIO
+	depends on !BR2_STATIC_LIBS
+	select BR2_PACKAGE_LIBMPDCLIENT
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_SDL2_IMAGE
+	select BR2_PACKAGE_SDL2_TTF
+	help
+	  Builds the existing Phase 3C-7 application from a read-only
+	  local source tree. The test profile uses SDL's dummy backend.
+
+config BR2_PACKAGE_GKD_DAP_FONT
+	bool "Noto Sans CJK JP (local, verified source)"
+	help
+	  Noto Sans CJK JP 2.004 with its SIL OFL and copyright notice.

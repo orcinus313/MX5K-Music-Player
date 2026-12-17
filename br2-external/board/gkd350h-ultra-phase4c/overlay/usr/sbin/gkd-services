@@ -1,0 +1,142 @@
+#!/bin/sh
+set -eu
+driver=$1
+case "$driver" in dummy|kmsdrm|wayland) ;; *) exit 1;; esac
+export HOME=/data/dap XDG_RUNTIME_DIR=/run/gkd PIPEWIRE_RUNTIME_DIR=/run/gkd
+export XDG_CONFIG_HOME=/run/gkd/config SDL_VIDEODRIVER="$driver"
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/gkd/dbus
+export PULSE_SERVER=unix:/run/gkd/pulse/native
+export SDL_AUDIODRIVER=dummy
+umask 077
+mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d" "$XDG_CONFIG_HOME/pulse"
+cp /usr/share/gkd/80-no-physical-audio.conf "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/"
+mkdir -p "$HOME/music" "$HOME/playlists"
+cat > /run/gkd/mpd.conf <<'EOF'
+music_directory "/data/dap/music"
+playlist_directory "/data/dap/playlists"
+db_file "/data/dap/mpd.db"
+state_file "/data/dap/mpd.state"
+restore_paused "yes"
+bind_to_address "/run/gkd/mpd"
+auto_update "no"
+audio_output {
+    type "pulse"
+    name "GKD safe virtual output"
+    sink "gkd_safe_null"
+    mixer_type "none"
+}
+EOF
+
+pids=
+cleanup() {
+    for pid in $pids; do kill "$pid" 2>/dev/null || true; done
+    wait 2>/dev/null || true
+    pids=
+    rm -f /run/gkd/dbus /run/gkd/pipewire-0 /run/gkd/pipewire-0.lock /run/gkd/mpd /run/gkd/mpd-maintenance /run/gkd/pulse/native
+}
+trap 'cleanup; exit 0' HUP INT TERM
+trap cleanup EXIT
+start() {
+    name=$1
+    shift
+    "$@" >>"/run/gkd/$name.log" 2>&1 &
+    pids="$! $pids"
+}
+wait_for() {
+    for n in $(seq 1 100); do
+        "$@" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+mpd_call() {
+    printf '%s\nclose\n' "$1" | socat - "UNIX-CONNECT:/run/gkd/mpd"
+}
+guest_audio() {
+    mpd_call status | grep -qx 'state: stop' || return 1
+    mpd_call update | grep -q '^updating_db:' || return 1
+    trial_listed() { mpd_call listall | grep -qx 'file: virtual-tone.wav'; }
+    wait_for trial_listed || return 1
+    mpd_call 'add "virtual-tone.wav"' | grep -qx OK || return 1
+    mpd_call play | grep -qx OK || return 1
+    sink_id=$(pactl list short sinks | awk '$2=="gkd_safe_null" {print $1}')
+    [ -n "$sink_id" ] || return 1
+    trial_routed() {
+        pactl list short sink-inputs | awk -v sink="$sink_id" '$2==sink {ok=1} END {exit !ok}'
+    }
+    wait_for trial_routed || return 1
+    [ "$(pactl get-sink-mute gkd_safe_null)" = "Mute: yes" ] || return 1
+    mpd_call stop | grep -qx OK || return 1
+    echo GKD_PHASE4C_QEMU_PULSE_ROUTE_PASS
+}
+capture() {
+    start dbus dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS"
+    wait_for test -S /run/gkd/dbus || return 1
+    start pipewire pipewire
+    pipewire_pid=$!
+    wait_for test -S /run/gkd/pipewire-0 || return 1
+    start wireplumber wireplumber
+    start pipewire-pulse pipewire-pulse
+    wait_for pactl info >/dev/null 2>&1 || return 1
+    pactl load-module module-null-sink sink_name=gkd_safe_null >/dev/null || { echo GKD_NULL_CREATE_FAILED; return 1; }
+    null_ready() { pactl list short sinks | grep -qw gkd_safe_null; }
+    wait_for null_ready || { echo GKD_NULL_NOT_READY; return 1; }
+    pactl set-sink-volume gkd_safe_null 0% || { echo GKD_NULL_VOLUME_FAILED; return 1; }
+    pactl set-sink-mute gkd_safe_null 1 || { echo GKD_NULL_MUTE_FAILED; return 1; }
+    null_muted() { [ "$(pactl get-sink-mute gkd_safe_null)" = "Mute: yes" ]; }
+    null_zero() { pactl get-sink-volume gkd_safe_null | grep -Eq '/[[:space:]]+0%'; }
+    wait_for null_muted || { echo GKD_NULL_MUTE_READBACK_FAILED; return 1; }
+    wait_for null_zero || { echo GKD_NULL_VOLUME_READBACK_FAILED; return 1; }
+    if [ -x /usr/libexec/gkd/gkd-mpd-maintenance.py ]; then
+        export GKD_MPD_MAINTENANCE=/run/gkd/mpd-maintenance
+        start mpd /usr/libexec/gkd/gkd-mpd-maintenance.py --state "$HOME/replaygain" \
+            --state-file "$HOME/mpd.state" --mpd-socket /run/gkd/mpd --control "$GKD_MPD_MAINTENANCE" \
+            -- mpd --no-daemon --stderr /run/gkd/mpd.conf
+    else
+        start mpd mpd --no-daemon --stderr /run/gkd/mpd.conf
+    fi
+    wait_for test -S /run/gkd/mpd || { echo GKD_MPD_SOCKET_FAILED; return 1; }
+    set --
+    if [ -x /usr/libexec/gkd/gkd-replaygain-worker.py ]; then
+        set -- --replaygain-worker /usr/libexec/gkd/gkd-replaygain-worker.py \
+            --replaygain-state "$HOME/replaygain"
+    fi
+    start ui gkd-dap-ui --trace --font /usr/share/fonts/gkd/NotoSansCJKjp-Regular.otf \
+        --socket /run/gkd/mpd --pulse-socket /run/gkd/pulse/native --music-root "$HOME/music" \
+        --settings "$HOME/settings" --favorites "$HOME/favorites" --history "$HOME/history" \
+        --playlist-dir "$HOME/playlists" "$@"
+    wait_for grep -q 'MPD connected=1' /run/gkd/ui.log || { echo GKD_UI_CONNECT_FAILED; return 1; }
+    if [ "$driver" = dummy ]; then
+        for pid in $pids; do
+            awk '/^Name:|^VmRSS:/{printf "%s ",$0} END{print ""}' "/proc/$pid/status"
+        done
+    fi
+    echo "GKD_PHASE4C_SERVICES_READY $driver sink=gkd_safe_null volume=0% mute=yes"
+    if [ "$driver" = dummy ] && grep -Eq '(^| )gkd.test=reconnect( |$)' /proc/cmdline; then
+        if [ ! -e /run/gkd/reconnect-test ]; then
+            guest_audio || return 1
+            touch /run/gkd/reconnect-test
+            echo GKD_PHASE4C_INJECT_PIPEWIRE_EXIT
+            kill "$pipewire_pid"
+        else
+            echo GKD_PHASE4C_RECONNECT_SAFE_READY
+        fi
+    fi
+    while true; do
+        for pid in $pids; do kill -0 "$pid" 2>/dev/null || return 1; done
+        sleep 1
+    done
+}
+# The bundle is restarted as a unit. The state file resumes in pause.
+for attempt in 1 2 3; do
+    # Keep per-attempt readiness separate from archived logs left in tmpfs.
+    [ ! -f /run/gkd/ui.log ] || mv /run/gkd/ui.log "/run/gkd/ui.previous.$attempt.log"
+    if ! capture; then
+        echo "GKD_PHASE4C_SERVICE_FAILURE attempt=$attempt"
+        if [ "$driver" = dummy ]; then tail -n 4 /run/gkd/*.log 2>/dev/null || true; fi
+    fi
+    cleanup
+    sleep 2
+done
+echo GKD_PHASE4C_SERVICES_GATED_AFTER_FAILURE
+exit 1

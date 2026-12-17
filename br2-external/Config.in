@@ -1,0 +1,5 @@
+# Board configuration is selected by gkd350h_ultra_defconfig.
+
+source "$BR2_EXTERNAL_GKD_MUSIC_PATH/package/gkd-dap-ui/Config.in"
+source "$BR2_EXTERNAL_GKD_MUSIC_PATH/package/gkd-rsgain/Config.in"
+source "$BR2_EXTERNAL_GKD_MUSIC_PATH/package/gkd-replaygain-worker/Config.in"

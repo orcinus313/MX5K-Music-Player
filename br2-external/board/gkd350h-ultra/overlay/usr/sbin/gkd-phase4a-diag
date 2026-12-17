@@ -1,0 +1,5 @@
+#!/bin/sh
+printf 'GKD_PHASE4A_READY\n'
+uname -a
+cat /proc/cmdline
+awk '$2 == "/" { print "GKD_PHASE4A_ROOT", $1, $3, $4 }' /proc/mounts
