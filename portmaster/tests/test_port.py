@@ -245,6 +245,65 @@ def album_playback(names):
     wait_for(lambda: files() == names, "album removed")
 
 
+def change_song():
+    """L2 and R2, from whichever page is open."""
+    def at(position, state="play"):
+        wait_for(lambda: (status().get("song"), status()["state"]) == (position, state), f"song {position}, {state}", 10)
+
+    for folder in ("盤A", "盤B", "盤A"):
+        mpd(f'add "{folder}/01.flac"')
+    press("lefttrigger", "righttrigger")
+    assert status()["state"] == "stop"  # Nothing to change, and no error either.
+    mpd("play 0")
+    press("righttrigger")
+    at("1")
+    pad("+righttrigger")
+    at("2")
+    time.sleep(1)
+    at("2")  # Holding it down changes one song only.
+    pad("-righttrigger")
+
+    # L2 goes back a song only within the first three seconds of one.
+    def restarted(position):
+        at(position)
+        assert float(status()["elapsed"]) < 3, status()
+
+    mpd("play 2")
+    press("lefttrigger")
+    at("1")
+    mpd("seekcur 2")
+    press("lefttrigger")
+    at("0")
+    mpd("play 1")
+    mpd("seekcur 4")
+    press("lefttrigger")
+    restarted("1")
+    press("lefttrigger")
+    at("0")
+    mpd("play 1")
+    mpd("seekcur 10")
+    mpd("pause 1")
+    press("lefttrigger")
+    restarted("1")
+    passed("L2 restarts the song after three seconds")
+
+    blank()
+    pad("-back")
+    press("righttrigger")
+    assert lit()
+    at("1")
+    press("righttrigger")
+    at("2")
+    press("start")
+    at("2", "pause")
+    press("lefttrigger")
+    at("1")
+    press("righttrigger", "righttrigger")
+    wait_for(lambda: status()["state"] == "stop", "stop after the last song", 10)
+    mpd("clear")
+    passed("L2 and R2 change the song")
+
+
 def screenshot(name):
     run("import", "-window", "root", WORK / f"{name}.png")
 
@@ -401,6 +460,7 @@ def scenarios():
     passed("library follows file changes")
 
     album_playback(names)
+    change_song()
 
     # Leave while playing; MPD must stop too, and the next start must not make sound.
     mpd('add "盤B/01.flac"')
