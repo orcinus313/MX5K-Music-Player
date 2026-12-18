@@ -67,6 +67,6 @@ portmaster/tests/run.sh <package>/mx5kmusic.zip <test>
 
 ## 公開前に決めること
 
-- UI（`apps/gkd-dap-ui`）の正式なライセンス。決まるまでZIPを公開しない。候補はMIT。
+- UI（`apps/gkd-dap-ui`）とこのディレクトリのライセンスはMIT（リポジトリ直下の `LICENSE`）に決定。`patches/mpd/` はMPDに合わせてGPL-2.0-or-later。ZIPには `licenses/MX5K-Music-Player-MIT.txt` として入れる。
 - GPL・LGPLの対応ソースの置き場所。`sources.tsv` の各アーカイブ、`patches/`、このディレクトリのビルド手順が対象。
 - PortMaster公式へ申請する場合は、640×480の実機確認、実機の画面写真、各OSでの試験記録、AI利用の申告が別に必要。

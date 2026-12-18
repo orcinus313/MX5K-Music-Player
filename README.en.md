@@ -46,6 +46,6 @@ The ZIP is cross-built for arm64 in Ubuntu 22.04 under Docker. The steps, the li
 
 ## License
 
-The license of the player's screens (`apps/gkd-dap-ui`) has not been decided yet. Until it is, the ZIP is not published.
+This repository is under the [MIT License](LICENSE). Patches to other software follow that software's license (`portmaster/patches/mpd/` is GPL-2.0-or-later, the patches in `br2-external/package/gkd-rsgain/` are BSD-2-Clause). Files that state a license at the top follow it.
 
 The ZIP includes Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT) and Noto Sans CJK JP (OFL-1.1). The versions and URLs used are in [portmaster/sources.tsv](portmaster/sources.tsv).

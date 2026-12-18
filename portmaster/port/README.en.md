@@ -82,4 +82,6 @@ Unplugging the DAC or quitting the player sets the port back to charging. If the
 
 ## Included software
 
-Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT), Noto Sans CJK JP (OFL-1.1). The licence texts are in `mx5kmusic/licenses/`.
+MX5K Music Player itself is under the MIT License.
+
+Music Player Daemon (GPL-2.0-or-later, with changes for this player), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT), Noto Sans CJK JP (OFL-1.1). The licence texts are in `mx5kmusic/licenses/`.

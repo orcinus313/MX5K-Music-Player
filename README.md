@@ -46,6 +46,6 @@
 
 ## ライセンス
 
-プレーヤーの画面（`apps/gkd-dap-ui`）のライセンスは、まだ決めていません。決まるまで、配布ZIPは公開しません。
+このリポジトリは [MITライセンス](LICENSE) です。ただし、ほかのソフトウェアへのパッチは、そのソフトウェアのライセンスに従います（`portmaster/patches/mpd/` はGPL-2.0-or-later、`br2-external/package/gkd-rsgain/` のパッチはBSD-2-Clause）。ファイルの先頭にライセンスを書いたものは、その記載に従います。
 
 配布ZIPに含むソフトウェアは、Music Player Daemon（GPL-2.0-or-later）、FFmpeg（LGPL-2.1-or-later）、FLAC、libogg、libvorbis、libmpdclient（BSD）、fmt（MIT）、Noto Sans CJK JP（OFL-1.1）です。使っている版とURLは [portmaster/sources.tsv](portmaster/sources.tsv) にあります。

@@ -48,6 +48,7 @@ def main():
     shutil.copyfile(args.assets / "Noto-OFL.txt", port / "licenses/NotoSansCJK-OFL-1.1.txt")
     shutil.copyfile(args.assets / "Noto-font-notices.txt", port / "licenses/NotoSansCJK-notices.txt")
     shutil.copyfile(HERE / "sources.tsv", port / "licenses/sources.tsv")
+    shutil.copyfile(HERE.parent / "LICENSE", port / "licenses/MX5K-Music-Player-MIT.txt")
 
     manifest = json.loads((tree / "port.json").read_text())
     manifest["attr"]["min_glibc"] = required_glibc((port / "bin").iterdir())

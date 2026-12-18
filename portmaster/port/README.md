@@ -82,4 +82,6 @@ DACを外すか、アプリを終了すると、端子は充電用に戻りま�
 
 ## 含まれるソフトウェア
 
-Music Player Daemon（GPL-2.0-or-later）、FFmpeg（LGPL-2.1-or-later）、FLAC、libogg、libvorbis、libmpdclient（BSD）、fmt（MIT）、Noto Sans CJK JP（OFL-1.1）。ライセンス本文は `mx5kmusic/licenses/` にあります。
+MX5K Music Player本体はMITライセンスです。
+
+Music Player Daemon（GPL-2.0-or-later。このアプリ用の変更を含む）、FFmpeg（LGPL-2.1-or-later）、FLAC、libogg、libvorbis、libmpdclient（BSD）、fmt（MIT）、Noto Sans CJK JP（OFL-1.1）。ライセンス本文は `mx5kmusic/licenses/` にあります。
