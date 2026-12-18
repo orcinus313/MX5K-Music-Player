@@ -1,0 +1,79 @@
+Give each percent of the software volume the same 0.6 dB, down to -59.4 dB at 1%.
+MPD's own curve leaves the quiet end too coarse for headphones.
+Keep 16-bit sound in 16 bits instead of widening it to 24, and round each
+sample once instead of adding shaped dither noise.
+
+--- a/src/filter/plugins/VolumeFilterPlugin.cxx
++++ b/src/filter/plugins/VolumeFilterPlugin.cxx
+@@ -13,8 +13,11 @@
+ public:
+ 	explicit VolumeFilter(const AudioFormat &audio_format)
+ 		:Filter(audio_format) {
++		/* 16 bits stay 16 bits: the sound router of plumOS
++		   takes nothing else, and at full volume the samples
++		   pass unchanged */
+ 		out_audio_format.format = pv.Open(out_audio_format.format,
+-						  true);
++						  false);
+ 	}
+ 
+ 	[[nodiscard]] unsigned GetVolume() const noexcept {
+--- a/src/mixer/plugins/SoftwareMixerPlugin.cxx
++++ b/src/mixer/plugins/SoftwareMixerPlugin.cxx
+@@ -58,8 +58,8 @@
+ 		return PCM_VOLUME_1;
+ 
+ 	if (volume > 0)
+-		return pcm_float_to_volume((std::exp(volume / 25.0f) - 1) /
+-					   (54.5981500331F - 1));
++		return pcm_float_to_volume(std::pow(10.0f,
++						    (volume - 100.0f) * 0.03f));
+ 
+ 	return 0;
+ }
+--- a/src/output/Init.cxx
++++ b/src/output/Init.cxx
+@@ -202,7 +202,7 @@
+ 		   invoking PcmVolume::Apply() twice; to avoid losing
+ 		   too much precision, we allow the ReplayGainFilter
+ 		   to convert 16 bit to 24 bit */
+-		const bool allow_convert = mixer_type == MixerType::SOFTWARE;
++		const bool allow_convert = false;  // Not for plumOS, see VolumeFilter.
+ 
+ 		prepared_replay_gain_filter =
+ 			NewReplayGainFilter(replay_gain_config, allow_convert);
+--- a/src/pcm/Volume.cxx
++++ b/src/pcm/Volume.cxx
+@@ -10,6 +10,7 @@
+ 
+ #include "Dither.cxx" // including the .cxx file to get inlined templates
+ 
++#include <algorithm>
+ #include <cassert>
+ #include <cstdint>
+ 
+@@ -51,15 +52,19 @@
+ 
+ template<SampleFormat F, IntegerSampleTraits Traits=SampleTraits<F>>
+ static inline typename Traits::value_type
+-pcm_volume_sample(PcmDither &dither,
++pcm_volume_sample([[maybe_unused]] PcmDither &dither,
+ 		  typename Traits::value_type _sample,
+ 		  int volume) noexcept
+ {
+-	typename Traits::long_type sample(_sample);
++	/* round once, without dither: the shaped dither noise was
++	   audible on sensitive headphones at 16 bits */
++	using long_type = typename Traits::long_type;
++	constexpr long_type half = long_type(1) << (PCM_VOLUME_BITS - 1);
++	const long_type sample =
++		(long_type(_sample) * volume + half) >> PCM_VOLUME_BITS;
+ 
+-	return dither.DitherShift<typename Traits::long_type,
+-				  Traits::BITS + PCM_VOLUME_BITS,
+-				  Traits::BITS>(sample * volume);
++	return std::clamp(sample, long_type(Traits::MIN),
++			  long_type(Traits::MAX));
+ }
+ 
+ template<SampleFormat F, IntegerSampleTraits Traits=SampleTraits<F>>

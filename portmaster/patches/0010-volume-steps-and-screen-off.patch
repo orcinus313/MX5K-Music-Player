@@ -1,0 +1,450 @@
+--- a/src/input.hpp
++++ b/src/input.hpp
+@@ -43,7 +43,7 @@
+     const SDL_Event& press() const { return press_; }
+     // True once, when the button has been held long enough.
+     bool due() {
+-        if (!held_ || std::chrono::steady_clock::now() - since_ < std::chrono::seconds(1)) return false;
++        if (!held_ || std::chrono::steady_clock::now() - since_ < std::chrono::milliseconds(500)) return false;
+         held_ = false;
+         return true;
+     }
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -433,6 +433,7 @@
+     std::string menuTitle, menuTrackId, menuPlaylist;
+     int menuPosition = -1, menuQueueId = -1;
+     std::vector<std::string> menuWhole;
++    int playingButton = 2;  // Where down goes back to on Now Playing.
+     Command pending{Operation::Stop};
+ 
+     void refreshFavorites() {
+@@ -830,11 +831,16 @@
+         for (std::string row; std::getline(file, row);) {
+             if (row == "swap-ab=1") screen.swapAB = true;
+             if (row == "language=en") englishText = true;
++            if (row.rfind("screen-off=", 0) == 0) screen.screenOff = std::max(0, std::atoi(row.c_str() + 11));
++            if (row == "fine-volume=0") screen.fineVolume = sound::fineVolume = false;
+         }
+     }
+     void saveChoices() {
++        sound::fineVolume = screen.fineVolume;
+         const std::string text = std::string("swap-ab=") + (screen.swapAB ? "1" : "0") +
+-                                 "\nlanguage=" + (englishText ? "en" : "ja") + "\n";
++                                 "\nlanguage=" + (englishText ? "en" : "ja") +
++                                 "\nscreen-off=" + std::to_string(screen.screenOff) +
++                                 "\nfine-volume=" + (screen.fineVolume ? "1" : "0") + "\n";
+         screen.settingsNotice = opts.settings.empty() || replaceFile(opts.settings + ".ui", text) ? "" : "設定を保存できません";
+     }
+     void clampFocus() {
+@@ -906,6 +912,14 @@
+         if (a == Action::Transport) { send(Operation::Toggle); return true; }
+         if (a == Action::Up || a == Action::Down) {
+             screen.seekPreview = -1;
++            // On Now Playing up and down only go between the position and the buttons.
++            if (screen.page == Page::Playing) {
++                if (a == Action::Up && screen.focus > 0) {
++                    playingButton = screen.focus;
++                    screen.focus = 0;
++                } else if (a == Action::Down && screen.focus == 0) screen.focus = playingButton;
++                return true;
++            }
+             screen.focus += a == Action::Down ? 1 : -1;
+             clampFocus();
+             return true;
+@@ -973,6 +987,12 @@
+                 screen.notice = "USB DACを探しています";
+                 return true;
+             }
++            if (a == Action::Confirm && screen.focus == 2 && screen.keepsVolumes) {
++                screen.fineVolume = !screen.fineVolume;
++                screen.notice.clear();
++                saveChoices();
++                return true;
++            }
+             if (a == Action::Confirm && screen.focus == 3) {
+                 screen.chooseLayout = true;
+                 screen.focus = screen.topArt ? 1 : 0;
+@@ -985,6 +1005,13 @@
+                 saveChoices();
+                 return true;
+             }
++            if (a == Action::Confirm && screen.focus == 6 && screen.canBlank) {
++                static const std::array<int, 5> waits{30, 60, 180, 300, 0};
++                const auto at = std::find(waits.begin(), waits.end(), screen.screenOff);
++                screen.screenOff = at == waits.end() || at + 1 == waits.end() ? waits[0] : *(at + 1);
++                saveChoices();
++                return true;
++            }
+             if (a == Action::Confirm && screen.focus == 7) {
+                 request({Operation::Update});
+                 return true;
+@@ -1331,6 +1358,7 @@
+         auto nextPanelSample = Clock::time_point::min();
+         ScreenPower paintPower = ScreenPower::Unknown;
+         auto lastActivity = Clock::time_point::min();
++        auto touched = Clock::now();
+         bool idleRequested = false;
+         Triggers triggers;
+         auto setInhibit = [&](bool request) {
+@@ -1354,6 +1382,8 @@
+                         lastActivity = Clock::time_point::min();
+                     if (app.screen.active && (e.type == SDL_CONTROLLERBUTTONDOWN ||
+                         e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT)) lastActivity = Clock::now();
++                    if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT)
++                        touched = Clock::now();
+                 } while (SDL_PollEvent(&e));
+             }
+             setInhibit(opts.idleGraceMs && app.screen.active && lastActivity != Clock::time_point::min() &&
+@@ -1362,6 +1392,12 @@
+                 app.screen.notice = "画面を消灯できません";
+                 dirty = true;
+             }
++            // Without a button for a while the screen goes dark by itself.
++            if (app.screen.screenOff > 0 && blank.available() && app.screen.active && !blank.dark() &&
++                Clock::now() - touched >= std::chrono::seconds(app.screen.screenOff)) {
++                blank.blank();
++                touched = Clock::now();
++            }
+             // On Now Playing up and down choose a control, which is no list.
+             if (repeat.due() && app.screen.active &&
+                 (app.screen.page != Page::Playing || app.screen.overlay.kind != OverlayKind::None)) {
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -6,6 +6,7 @@
+ #include <array>
+ #include <atomic>
+ #include <chrono>
++#include <cmath>
+ #include <cerrno>
+ #include <cstdint>
+ #include <cstdio>
+@@ -47,6 +48,24 @@
+ 
+ // The headphone socket as Watch last saw it: 1 in use, 0 empty, -1 unknown.
+ inline std::atomic<int> headphones{-1};
++// The volume the player gives MPD where the system keeps its own in a file; -1 elsewhere.
++inline std::atomic<int> ownVolume{-1};
++// Settings: the player's fine volume, or the system's own (MPD then changes nothing).
++inline std::atomic<bool> fineVolume{true};
++constexpr int volumeLevels = 30;
++// Steps of 1.8 dB from full. Below -48.6 dB MPD's volume is too coarse for that, so the two
++// quietest are -54 and -59.4 dB. MPD gives each percent 0.6 dB (patch to MPD).
++inline int volumePercent(int level) {
++    return level <= 0 ? 0 : level == 1 ? 1 : level == 2 ? 10 : 19 + (level - 3) * 3;
++}
++inline double volumeDecibels(int level) { return (volumePercent(level) - 100) * 0.6; }
++inline std::string levelText(int level) {
++    if (level <= 0) return "-∞ dB";
++    if (level >= volumeLevels) return "0 dB";
++    char text[16];
++    std::snprintf(text, sizeof text, "%.1f dB", volumeDecibels(level));
++    return text;
++}
+ 
+ // Asks everything that may know about the socket. A source that the driver never updates
+ // stays at "empty", so the socket is in use when any of them says so.
+@@ -249,6 +268,11 @@
+             const int plugged = headphones;
+             state.name = plugged < 0 ? "内蔵出力（端子不明）" : plugged ? "有線ヘッドホン" : "本体スピーカー";
+         }
++        if (const int level = ownVolume; level >= 0) {
++            state.volume = levelText(level);
++            state.mute = level ? "解除" : "ミュート";
++            return state;
++        }
+         std::ifstream file(volume_);
+         int value = 0;
+         if (steps_ > 0 && file >> value) {
+@@ -274,54 +298,172 @@
+     int steps_;
+ };
+ 
+-// Remembers one volume for the speaker and one for headphones, where the system keeps its
+-// volume in a file. The volume buttons change that file; this only exchanges the value when
+-// the sound takes another way.
++// The system scales the sound by its file in twentieths: coarse, and loud even at the first
++// step. Where there is that file, the player sets MPD's volume instead, one for the speaker and
++// one for headphones. The volume buttons are read beside the firmware's own service, and the
++// file is kept at full, where the system leaves the samples as they are. Without the buttons
++// the file stays a step below full while there is room to go up, so that they show as a change.
++// With fineVolume off, MPD stays at full and the system's own volume is used, one value for each
++// output as well.
+ class Volumes {
+ public:
+-    Volumes(std::string file, int steps, std::string store)
+-        : file_(std::move(file)), store_(std::move(store)), steps_(steps) {
++    Volumes(std::string file, int steps, std::string store, std::string mpd)
++        : file_(std::move(file)), store_(std::move(store)), mpd_(std::move(mpd)), steps_(steps) {
++        if (!available()) return;
++        keys_ = openKeys();
++        const int now = read();
++        start_ = now < 0 ? volumeLevels / 2 : fromSystem(now);
++        startSystem_ = now;
+         std::ifstream input(store_);
+-        int speaker = -1, headphones = -1, last = -1;
+-        if (input >> speaker >> headphones >> last) {
+-            saved_ = {std::clamp(speaker, -1, steps_), std::clamp(headphones, -1, steps_)};
+-            last_ = last;
+-        }
++        std::string kind, word;
++        int speaker = -1, phones = -1;
++        if (input >> kind >> speaker >> phones && kind == "levels") {
++            saved_ = {std::clamp(speaker, -1, volumeLevels), std::clamp(phones, -1, volumeLevels)};
++            if (input >> word >> speaker >> phones && word == "system")
++                system_ = {std::clamp(speaker, -1, steps_), std::clamp(phones, -1, steps_)};
++        }
++        // Before, the file held the system's own values.
++        else if (std::ifstream old(store_); old >> speaker >> phones)
++            saved_ = {speaker < 0 ? -1 : fromSystem(speaker), phones < 0 ? -1 : fromSystem(phones)};
++    }
++    ~Volumes() {
++        keep();
++        if (keys_ >= 0) ::close(keys_);
+     }
+-    ~Volumes() { keep(); }
+     Volumes(const Volumes&) = delete;
+     Volumes& operator=(const Volumes&) = delete;
+ 
+-    bool available() const { return !store_.empty() && steps_ > 0 && access(file_.c_str(), W_OK) == 0; }
++    bool available() const { return !store_.empty() && steps_ > 1 && access(file_.c_str(), W_OK) == 0; }
+     // route is 0 for the speaker and 1 for headphones. True when this turned the volume down.
+     bool use(int route) {
+         if (route == route_ || !available()) return false;
+-        const int now = read();
+-        if (now < 0) return false;
+-        // Changes made while the player was closed count, unless the socket changed meanwhile.
+-        const bool same = route_ < 0 && last_ == route;
+-        if (route_ >= 0) saved_[route_] = now;
+-        route_ = last_ = route;
+-        touch();
+-        if (same || saved_[route] < 0) saved_[route] = now;
+-        if (saved_[route] == now) return false;
+-        write(file_, std::to_string(saved_[route]));
+-        return saved_[route] < now;
++        const int before = route_;
++        route_ = route;
++        fine_ = fineVolume;
++        if (saved_[route] < 0) {
++            saved_[route] = start_;
++            touch();
++        }
++        if (system_[route] < 0) {
++            system_[route] = startSystem_ >= 0 ? startSystem_ : toSystem(saved_[route]);
++            touch();
++        }
++        apply();
++        if (before < 0) return false;
++        return fine_ ? saved_[route] < saved_[before] : system_[route] < system_[before];
+     }
+     // Follows the volume buttons.
+     void follow() {
++        if (route_ < 0) return;
+         const auto now = std::chrono::steady_clock::now();
+-        if (route_ < 0 || now < next_) return;
+-        next_ = now + std::chrono::milliseconds(200);
++        if (fineVolume != fine_) {
++            fine_ = fineVolume;
++            held_ = 0;
++            // What waits in the buffers was made at MPD's full volume: the system mutes it for a
++            // second before it goes to full itself.
++            quiet_ = fine_;
++            if (quiet_) {
++                quietUntil_ = now + std::chrono::seconds(1);
++                write(file_, "0");
++            }
++            apply();
++        }
++        if (quiet_ && now >= quietUntil_) {
++            quiet_ = false;
++            write(file_, std::to_string(pin_));
++        }
++        int step = 0;
++        if (keys_ >= 0) {
++            // A held button goes on as the firmware's service does it.
++            input_event event{};
++            while (::read(keys_, &event, sizeof event) == static_cast<ssize_t>(sizeof event)) {
++                if (event.type != EV_KEY || (event.code != KEY_VOLUMEUP && event.code != KEY_VOLUMEDOWN)) continue;
++                const int way = event.code == KEY_VOLUMEUP ? 1 : -1;
++                if (event.value == 1) {
++                    step += way;
++                    held_ = way;
++                    repeat_ = now + std::chrono::milliseconds(450);
++                } else if (event.value == 0 && way == held_) held_ = 0;
++            }
++            if (held_ && now >= repeat_) {
++                step += held_;
++                repeat_ = now + std::chrono::milliseconds(120);
++            }
++        }
+         const int value = read();
+-        if (value >= 0 && value != saved_[route_]) {
+-            saved_[route_] = value;
++        if (!fine_) {
++            // The firmware's service turns the system's volume; it is remembered for this output.
++            held_ = 0;
++            if (value >= 0 && value != system_[route_]) {
++                system_[route_] = value;
++                touch();
++            } else if (failed_ && now >= retry_) apply();
++            if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
++            return;
++        }
++        if (keys_ < 0 && !quiet_ && value >= 0 && value != pin_) step += value - pin_;
++        if (step) {
++            saved_[route_] = std::clamp(saved_[route_] + step, 0, volumeLevels);
+             touch();
+-        }
++            set();
++        } else if (!quiet_ && value >= 0 && value != pin_) write(file_, std::to_string(pin_));  // The firmware's step.
++        else if (failed_ && now >= retry_) apply();
+         if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
+     }
+ 
+ private:
++    static int openKeys() {
++        if (const char* path = std::getenv("GKDMUSIC_VOLUME_KEYS")) return ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        for (int i = 0; i < 32; ++i) {
++            const auto path = "/dev/input/event" + std::to_string(i);
++            const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++            if (fd < 0) continue;
++            char name[64] = {};
++            if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && std::string(name) == "gpio-keys") return fd;
++            ::close(fd);
++        }
++        return -1;
++    }
++    // The step nearest to a value of the system.
++    int fromSystem(int value) const {
++        if (value <= 0) return 0;
++        const double decibels = 20 * std::log10(std::min(value, steps_) / static_cast<double>(steps_));
++        int best = 1;
++        for (int level = 2; level <= volumeLevels; ++level)
++            if (std::abs(volumeDecibels(level) - decibels) < std::abs(volumeDecibels(best) - decibels)) best = level;
++        return best;
++    }
++    // The system's value nearest to a step.
++    int toSystem(int level) const {
++        if (level <= 0) return 0;
++        const int value = static_cast<int>(std::lround(steps_ * std::pow(10.0, volumeDecibels(level) / 20)));
++        return std::clamp(value, 1, steps_);
++    }
++    void apply() {
++        if (fine_) return set();
++        pin_ = -1;
++        if (read() != system_[route_]) write(file_, std::to_string(system_[route_]));
++        ownVolume = -1;
++        failed_ = !tell(100);
++        retry_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
++    }
++    void set() {
++        const int level = saved_[route_];
++        pin_ = keys_ >= 0 || level == volumeLevels ? steps_ : steps_ - 1;
++        if (!quiet_ && read() != pin_) write(file_, std::to_string(pin_));
++        ownVolume = level;
++        failed_ = !tell(volumePercent(level));
++        retry_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
++    }
++    bool tell(int percent) const {
++        if (mpd_.empty()) return true;
++        auto* connection = mpd_connection_new(mpd_.c_str(), 0, 1000);
++        if (!connection) return false;
++        const bool good = mpd_connection_get_error(connection) == MPD_ERROR_SUCCESS &&
++                          mpd_run_set_volume(connection, static_cast<unsigned>(percent));
++        mpd_connection_free(connection);
++        return good;
++    }
+     int read() const {
+         std::ifstream input(file_);
+         int value = -1;
+@@ -343,15 +485,17 @@
+         since_ = std::chrono::steady_clock::now();
+     }
+     void keep() {
+-        if (changed_) write(store_, std::to_string(saved_[0]) + " " + std::to_string(saved_[1]) + " " + std::to_string(last_));
++        if (changed_ && route_ >= 0)
++            write(store_, "levels " + std::to_string(saved_[0]) + " " + std::to_string(saved_[1]) + " system " +
++                              std::to_string(system_[0]) + " " + std::to_string(system_[1]));
+         changed_ = false;
+     }
+ 
+-    std::string file_, store_;
+-    int steps_, route_ = -1, last_ = -1;
+-    std::array<int, 2> saved_{-1, -1};
+-    bool changed_ = false;
+-    std::chrono::steady_clock::time_point since_{}, next_{};
++    std::string file_, store_, mpd_;
++    int steps_, route_ = -1, start_ = volumeLevels / 2, startSystem_ = -1, pin_ = -1, keys_ = -1, held_ = 0;
++    std::array<int, 2> saved_{-1, -1}, system_{-1, -1};
++    bool changed_ = false, failed_ = false, fine_ = true, quiet_ = false;
++    std::chrono::steady_clock::time_point since_{}, retry_{}, repeat_{}, quietUntil_{};
+ };
+ 
+ // Notices devices that come and go. Music must not move to the speaker by itself, so a
+@@ -362,7 +506,7 @@
+     enum class Change { None, HeadphonesOut, UsbOut, UsbIn };
+     Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store)
+         : root_(std::move(root)), mpd_(std::move(mpd)), socket_(root_, pin),
+-          volumes_(std::move(volume), steps, std::move(store)), volumesKept_(volumes_.available()), thread_(&Watch::run, this) {}
++          volumes_(std::move(volume), steps, std::move(store), mpd_), volumesKept_(volumes_.available()), thread_(&Watch::run, this) {}
+     ~Watch() {
+         stopping_ = true;
+         thread_.join();
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -100,11 +100,16 @@
+         {"システム情報", "System Information"},
+         {"アプリを終了", "Quit"},
+         {"（決定でUSB DACを探す）", " (select to find a USB DAC)"},
+-        {"スピーカーとヘッドホンで別々に記憶", "Kept separately for speaker and headphones"},
++        {"ソフトボリューム", "Software volume"},
++        {"システムボリューム", "System volume"},
+         {"読み取り専用", "Read only"},
+         {"上配置", "Artwork on top"},
+         {"左配置", "Artwork on the left"},
+-        {"SELECT長押しで画面だけ消灯", "Hold SELECT to turn off only the screen"},
++        {"自動消灯しない（決定で変更）", "Screen stays on (select to change)"},
++        {"自動消灯 ", "Screen off after "},
++        {"秒", " s"},
++        {"分", " min"},
++        {"（決定で変更）", " (select to change)"},
+         {"本体の設定に従う", "Follows the system settings"},
+         {"決定で音楽フォルダを読み直す", "Select to scan the music folder again"},
+         {"SELECT + START でも終了", "SELECT + START also quits"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -33,6 +33,12 @@
+     return value;
+ }
+ std::string orDash(const std::string& value) { return value.empty() ? "—" : value; }
++// How long the screen stays lit without a button.
++std::string screenOffText(int seconds) {
++    if (seconds <= 0) return tr("自動消灯しない（決定で変更）");
++    return tr("自動消灯 ") + (seconds % 60 ? std::to_string(seconds) + tr("秒") : std::to_string(seconds / 60) + tr("分")) +
++           tr("（決定で変更）");
++}
+ std::string sourceText(const Playback& p) {
+     auto bits = p.sourceBits;
+     const auto suffix = bits.find(" bit");
+@@ -427,8 +433,8 @@
+             } else {
+                 label = tr(settings[i]);
+                 const std::array<std::string, 10> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
+-                   s.keepsVolumes ? tr("スピーカーとヘッドホンで別々に記憶") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
+-                   confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る"), englishText ? "English" : "日本語", s.canBlank ? tr("SELECT長押しで画面だけ消灯") : tr("本体の設定に従う"),
++                   s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
++                   confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る"), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
+                    s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), "SDL2", tr("SELECT + START でも終了")};
+                 note = notes[i];
+             }
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -30,6 +30,8 @@
+     bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
+     bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false;
+     bool swapAB = false;
++    int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
++    bool fineVolume = true;  // The player's own volume steps, where the system has its volume file.
+     std::string query, composition, settingsNotice;
+     bool chooseLayout = false;
+     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;

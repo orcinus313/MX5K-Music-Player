@@ -17,12 +17,19 @@ source "$controlfolder/control.txt"
 # get_controls is not called: the player reads the gamepad through SDL itself, and
 # a remapped A/B would no longer match the button names that it shows on screen.
 
-GAMEDIR="/$directory/ports/gkdmusic"
+GAMEDIR="/$directory/ports/mx5kmusic"
 CONFDIR="$GAMEDIR/conf"
-PIDFILE="/tmp/gkdmusic-mpd.pid"
+PIDFILE="/tmp/mx5kmusic-mpd.pid"
 
 cd "$GAMEDIR" || exit 1
 exec > "$GAMEDIR/log.txt" 2>&1
+### Before it was called MX5K Music Player, the port lived in gkdmusic. Its library,
+### settings and playlists are copied once; the old folder is left for the user.
+OLDCONF="/$directory/ports/gkdmusic/conf"
+if [ ! -e "$CONFDIR" ] && [ -d "$OLDCONF" ]; then
+  echo "Copying the settings of $OLDCONF"
+  cp -a "$OLDCONF" "$CONFDIR.copying" && mv "$CONFDIR.copying" "$CONFDIR" || rm -rf "$CONFDIR.copying"
+fi
 mkdir -p "$CONFDIR/playlists"
 echo "System: ${CFW_NAME:-unknown} ${CFW_VERSION:-}"
 chmod +x "$GAMEDIR/bin/mpd" "$GAMEDIR/bin/gkd-dap-ui" 2>/dev/null
@@ -75,18 +82,29 @@ if [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
   SOUND=(--pulse-socket "$PULSE")
   echo "Sound: PulseAudio"
 else
+  # Opening the device clicks, so it stays open while paused or stopped.
   OUTPUT="type \"alsa\"
-  device \"${AUDIODEV:-default}\""
+  device \"${AUDIODEV:-default}\"
+  close_on_pause \"no\"
+  always_on \"yes\""
   SOUND=(--alsa)
   echo "Sound: ALSA ${AUDIODEV:-default}"
 fi
+MIXER=none
 
 ### plumOS keeps the volume in a file, and its only USB port is turned round
 ### for a DAC when the user asks for that in Settings, never by itself.
+### The player sets MPD's volume in finer steps and keeps the file near full,
+### so the system's volume is given back when it leaves.
 USB_DAC=""
+VOLUME_FILE=""
+VOLUME_BEFORE=""
 if [ "$CFW_NAME" = "plumOS" ]; then
-  SOUND+=(--volume-file "${GKDMUSIC_VOLUME_FILE:-/run/plumos/volume/current}" --volume-steps 20 \
-          --volume-store "$CONFDIR/volumes")
+  VOLUME_FILE="${GKDMUSIC_VOLUME_FILE:-/run/plumos/volume/current}"
+  VOLUME_BEFORE=$(head -n 1 "$VOLUME_FILE" 2>/dev/null)
+  case "$VOLUME_BEFORE" in ""|*[!0-9]*) VOLUME_BEFORE="" ;; esac
+  MIXER=software
+  SOUND+=(--volume-file "$VOLUME_FILE" --volume-steps 20 --volume-store "$CONFDIR/volumes")
   if [ -x "${GKDMUSIC_USB_HOST:-/usr/lib/plumos/init.d/15-usb-host-reenumerate}" ]; then
     USB_DAC="$GAMEDIR/usb-dac.sh"
     SOUND+=(--usb-tool "$USB_DAC")
@@ -146,6 +164,11 @@ cleanup() {
     echo 0 > "$BACKLIGHT/bl_power"
   fi
   stop_mpd "$mpd_pid"
+  if [ -n "$VOLUME_BEFORE" ] && [ -w "$VOLUME_FILE" ]; then
+    echo "$VOLUME_BEFORE" > "$VOLUME_FILE.mx5kmusic" && mv -f "$VOLUME_FILE.mx5kmusic" "$VOLUME_FILE"
+    # The firmware may have stored the player's value for the next start.
+    command -v plumos-volume-control >/dev/null && plumos-volume-control persist-runtime >/dev/null 2>&1
+  fi
   [ -n "$USB_DAC" ] && [ -n "$RUNDIR" ] && sh "$USB_DAC" release
   rm -f "$PIDFILE"
   [ -n "$RUNDIR" ] && rm -rf "$RUNDIR"
@@ -158,7 +181,7 @@ trap 'exit 143' HUP INT TERM
 [ -f "$PIDFILE" ] && stop_mpd "$(cat "$PIDFILE")"
 
 ### The socket needs a Unix file system, which the card may not have.
-RUNDIR=$(mktemp -d /tmp/gkdmusic.XXXXXX) || exit 1
+RUNDIR=$(mktemp -d /tmp/mx5kmusic.XXXXXX) || exit 1
 export GKDMUSIC_USB_STATE="$RUNDIR/usb-port"
 
 cat > "$RUNDIR/mpd.conf" <<EOF
@@ -173,8 +196,8 @@ auto_update "$AUTO_UPDATE"
 replaygain "off"
 audio_output {
   $OUTPUT
-  name "GKD Music Player"
-  mixer_type "none"
+  name "MX5K Music Player"
+  mixer_type "$MIXER"
 }
 EOF
 

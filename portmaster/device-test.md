@@ -1,13 +1,13 @@
 # PortMaster版 実機確認の手順（GKD 350H Ultra・v37）
 
-対象のZIP: `portmaster/dist/gkdmusic.zip`
-SHA-256: `f3a102c75711b7ec77961d0b9c1debbbc2bac77b7afa696444050efc305605c5`
+対象のZIP: `portmaster/dist/mx5kmusic.zip`
+SHA-256: `3afdc01eef9179cf10e9f20b85bf2c4cd6b46637e2fe8df8189f913101a56dac`
 
 所要時間の目安は30〜40分。最初はアプリのフォルダに置いた数曲だけを使い、最後に本来の音楽フォルダへ切り替える。
 
 ## このテストで変わるもの
 
-- 追加されるのは `roms/ports` の `GKD Music Player.sh` と `gkdmusic` フォルダの2つ。試験曲、設定、記録もこのフォルダに入る。
+- 追加されるのは `roms/ports` の `MX5K Music Player.sh` と `mx5kmusic` フォルダの2つ。試験曲、設定、記録もこのフォルダに入る。
 - ゲームUIが、一覧にこのアプリの項目を追加することがある。
 - システム領域、起動設定、音楽ファイル、内蔵ストレージは変更しない。イメージの書き込みや初期化の操作は、この手順にはない。
 
@@ -36,35 +36,35 @@ $gkd = "root@192.168.0.0"
 ```
 
 ```powershell
-ssh $gkd 'ls -l /storage/roms/ports/PortMaster/control.txt; ls -d /storage/roms/ports/gkdmusic; df -h /storage/roms'
+ssh $gkd 'ls -l /storage/roms/ports/PortMaster/control.txt; ls -d /storage/roms/ports/mx5kmusic; df -h /storage/roms'
 ```
 
 期待する結果:
 
 - `control.txt` が表示される。出なければ手順3をやり直す。
-- `gkdmusic` は「No such file」になる。**すでに存在する場合は上書きせず、ここで止める。**
+- `mx5kmusic` は「No such file」になる。**すでに存在する場合は上書きせず、ここで止める。**
 - 空きが100MB以上ある。
 
 ## 2. 入れる
 
 ```powershell
-scp "\\wsl.localhost\Ubuntu\home\orcinus\GKD-Music-Player\portmaster\dist\gkdmusic.zip" "${gkd}:/tmp/"
+scp "\\wsl.localhost\Ubuntu\home\orcinus\GKD-Music-Player\portmaster\dist\mx5kmusic.zip" "${gkd}:/tmp/"
 ```
 
 ```powershell
-ssh $gkd 'sha256sum /tmp/gkdmusic.zip'
+ssh $gkd 'sha256sum /tmp/mx5kmusic.zip'
 ```
 
 この値が冒頭のSHA-256と同じことを確認してから展開する。`-n` を付けているので、既存のファイルは上書きしない。
 
 ```powershell
-ssh $gkd 'cd /storage/roms/ports && unzip -n /tmp/gkdmusic.zip && chmod +x gkdmusic/bin/* && mkdir -p gkdmusic/conf gkdmusic/test-music && echo MUSIC_DIR=/storage/roms/ports/gkdmusic/test-music > gkdmusic/conf/config.ini && rm /tmp/gkdmusic.zip && sync'
+ssh $gkd 'cd /storage/roms/ports && unzip -n /tmp/mx5kmusic.zip && chmod +x mx5kmusic/bin/* && mkdir -p mx5kmusic/conf mx5kmusic/test-music && echo MUSIC_DIR=/storage/roms/ports/mx5kmusic/test-music > mx5kmusic/conf/config.ini && rm /tmp/mx5kmusic.zip && sync'
 ```
 
 起動する前に、v37の部品で動かせるかを調べる。音は出ず、画面も変わらない。
 
 ```powershell
-ssh $gkd 'cd /storage/roms/ports/gkdmusic/bin && /lib/ld-linux-aarch64.so.1 --list ./gkd-dap-ui; /lib/ld-linux-aarch64.so.1 --list ./mpd; ./mpd --version | head -n 1'
+ssh $gkd 'cd /storage/roms/ports/mx5kmusic/bin && /lib/ld-linux-aarch64.so.1 --list ./gkd-dap-ui; /lib/ld-linux-aarch64.so.1 --list ./mpd; ./mpd --version | head -n 1'
 ```
 
 期待する結果: `not found` が1つもなく、最後に `Music Player Daemon 0.24.13` と出る。違う場合は起動せず、出力を記録して止める。
@@ -72,12 +72,12 @@ ssh $gkd 'cd /storage/roms/ports/gkdmusic/bin && /lib/ld-linux-aarch64.so.1 --li
 試験曲は、普段聴いている曲の**コピー**を3〜5曲選ぶ。FLACとMP3を含め、1曲は日本語の曲名、1曲はジャケット画像付きにする。コマンドの曲のパスを書き換え、曲ごとに繰り返す。
 
 ```powershell
-scp "C:\Music\sample.flac" "${gkd}:/storage/roms/ports/gkdmusic/test-music/"
+scp "C:\Music\sample.flac" "${gkd}:/storage/roms/ports/mx5kmusic/test-music/"
 ```
 
-最後に本体を再起動する（またはゲームUIの設定からゲームリストを更新する）。「Ports」に GKD Music Player が出れば準備完了。
+最後に本体を再起動する（またはゲームUIの設定からゲームリストを更新する）。「Ports」に MX5K Music Player が出れば準備完了。
 
-> SSHを使わない場合は、ZIPをPCで展開し、中の2項目を普段ゲームを入れている場所の `roms/ports` にコピーする。`gkdmusic` の中に `test-music` と `conf` を作り、`conf/config.ini` に上と同じ `MUSIC_DIR=` の1行を書く。この方法では起動前の確認を省くことになる。
+> SSHを使わない場合は、ZIPをPCで展開し、中の2項目を普段ゲームを入れている場所の `roms/ports` にコピーする。`mx5kmusic` の中に `test-music` と `conf` を作り、`conf/config.ini` に上と同じ `MUSIC_DIR=` の1行を書く。この方法では起動前の確認を省くことになる。
 
 ## 3. 確認する
 
@@ -141,10 +141,10 @@ scp "C:\Music\sample.flac" "${gkd}:/storage/roms/ports/gkdmusic/test-music/"
 24が終わったら、残っているものがないかを調べる。
 
 ```powershell
-ssh $gkd 'ps w | grep gkdmusic | grep -v grep; ls -d /tmp/gkdmusic*'
+ssh $gkd 'ps w | grep mx5kmusic | grep -v grep; ls -d /tmp/mx5kmusic*'
 ```
 
-期待する結果: プロセスは1つも出ず、`/tmp/gkdmusic*` は「No such file」になる。
+期待する結果: プロセスは1つも出ず、`/tmp/mx5kmusic*` は「No such file」になる。
 
 ## 4. 本来の音楽フォルダで試す
 
@@ -153,7 +153,7 @@ ssh $gkd 'ps w | grep gkdmusic | grep -v grep; ls -d /tmp/gkdmusic*'
 1. 設定を外して、既定の `roms/music` に切り替える。別の場所を使っている場合は、`mv` の代わりに `conf/config.ini` の `MUSIC_DIR=` をその絶対パスに書き換える。
 
    ```powershell
-   ssh $gkd 'cd /storage/roms/ports/gkdmusic/conf && mv config.ini config.ini.test'
+   ssh $gkd 'cd /storage/roms/ports/mx5kmusic/conf && mv config.ini config.ini.test'
    ```
 
 2. 起動し、Libraryの「データベース更新中」が消えるまで待つ。かかった時間と曲数を記録する。
@@ -166,7 +166,7 @@ ssh $gkd 'ps w | grep gkdmusic | grep -v grep; ls -d /tmp/gkdmusic*'
 `log.txt` は起動するたびに上書きされる。問題が起きたら、**次に起動する前に**回収する。
 
 ```powershell
-scp "${gkd}:/storage/roms/ports/gkdmusic/log.txt" "$env:USERPROFILE\Desktop\gkdmusic-log.txt"
+scp "${gkd}:/storage/roms/ports/mx5kmusic/log.txt" "$env:USERPROFILE\Desktop\mx5kmusic-log.txt"
 ```
 
 ログには曲のファイル名が含まれる。公開の場に貼る前に確認する。
@@ -174,21 +174,21 @@ scp "${gkd}:/storage/roms/ports/gkdmusic/log.txt" "$env:USERPROFILE\Desktop\gkdm
 `log.txt` がない、または起動してすぐゲームUIに戻る場合は、次の結果も残す。
 
 ```powershell
-ssh $gkd 'ls -la /storage/roms/ports/gkdmusic /storage/roms/ports/PortMaster/control.txt; mount | grep roms'
+ssh $gkd 'ls -la /storage/roms/ports/mx5kmusic /storage/roms/ports/PortMaster/control.txt; mount | grep roms'
 ```
 
 ## 6. 元に戻す
 
-アプリを終了してから削除する。`gkdmusic` の中の試験曲、プレイリスト、お気に入りも消え、元に戻せない。本来の音楽フォルダには影響しない。
+アプリを終了してから削除する。`mx5kmusic` の中の試験曲、プレイリスト、お気に入りも消え、元に戻せない。本来の音楽フォルダには影響しない。
 
 ```powershell
-ssh $gkd 'ls -d /storage/roms/ports/gkdmusic /storage/roms/ports/GKD\ Music\ Player.sh'
+ssh $gkd 'ls -d /storage/roms/ports/mx5kmusic /storage/roms/ports/MX5K\ Music\ Player.sh'
 ```
 
 表示された2つだけを消すことを確認してから実行する。
 
 ```powershell
-ssh $gkd 'rm -r /storage/roms/ports/gkdmusic && rm /storage/roms/ports/GKD\ Music\ Player.sh && sync'
+ssh $gkd 'rm -r /storage/roms/ports/mx5kmusic && rm /storage/roms/ports/MX5K\ Music\ Player.sh && sync'
 ```
 
 本体を再起動し、Portsから項目が消えたことを確認する。SSHを普段使わないなら無効に戻す。

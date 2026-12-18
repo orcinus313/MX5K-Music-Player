@@ -11,7 +11,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 FONT_SHA256 = "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5"
-PORT, SCRIPT = "gkdmusic", "GKD Music Player.sh"
+PORT, SCRIPT = "mx5kmusic", "MX5K Music Player.sh"
 
 
 def sha256(path):

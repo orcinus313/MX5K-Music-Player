@@ -1,0 +1,120 @@
+Let the sound rise over 20 ms after the PCM is opened or dropped (pause, seek,
+another song chosen). Music that starts in the middle of a wave clicks.
+
+--- a/src/output/plugins/AlsaOutputPlugin.cxx
++++ b/src/output/plugins/AlsaOutputPlugin.cxx
+@@ -34,9 +34,13 @@
+ 
+ #include <alsa/asoundlib.h>
+ 
++#include <algorithm>
+ #include <atomic>
++#include <cstdint>
+ #include <string>
+ #include <forward_list>
++#include <type_traits>
++#include <vector>
+ 
+ static const char default_device[] = "default";
+ 
+@@ -233,6 +237,16 @@
+ 
+ 	std::atomic_bool paused;
+ 
++	/**
++	 * Frames left of the fade-in after opening the PCM or
++	 * dropping its contents.  Music that starts again in the
++	 * middle of a wave clicks.
++	 */
++	std::atomic<unsigned> fade_left{0};
++	unsigned fade_length = 0, fade_channels = 0;
++	SampleFormat fade_format = SampleFormat::UNDEFINED;
++	std::vector<std::byte> fade_buffer;
++
+ public:
+ 	AlsaOutput(EventLoop &loop, const ConfigBlock &block);
+ 
+@@ -269,6 +283,7 @@
+ 	void Disable() noexcept override;
+ 
+ 	void Open(AudioFormat &audio_format) override;
++	std::span<const std::byte> FadeIn(std::span<const std::byte> src) noexcept;
+ 	void Close() noexcept override;
+ 
+ 	void Interrupt() noexcept override;
+@@ -853,6 +868,11 @@
+ 	in_frame_size = audio_format.GetFrameSize();
+ 	out_frame_size = pcm_export->GetOutputFrameSize();
+ 
++	fade_format = audio_format.format;
++	fade_channels = audio_format.channels;
++	fade_length = audio_format.sample_rate / 50;
++	fade_left = fade_length;
++
+ 	drain = false;
+ 	interrupted = false;
+ 
+@@ -1087,6 +1107,7 @@
+ 	   runs, the calling thread is blocked inside Cancel() */
+ 
+ 	must_prepare = true;
++	fade_left = fade_length;
+ 
+ 	snd_pcm_drop(pcm);
+ 	snd_pcm_prepare(pcm);
+@@ -1210,6 +1231,45 @@
+ 	}
+ }
+ 
++/**
++ * The first 20 ms rise from silence.
++ */
++std::span<const std::byte>
++AlsaOutput::FadeIn(std::span<const std::byte> src) noexcept
++{
++	const unsigned left = fade_left;
++	const size_t frames = std::min<size_t>(src.size() / in_frame_size, left);
++	const unsigned done = fade_length - left;
++	fade_left = left - frames;
++
++	if (fade_format != SampleFormat::S16 &&
++	    fade_format != SampleFormat::S24_P32 &&
++	    fade_format != SampleFormat::S32 &&
++	    fade_format != SampleFormat::FLOAT)
++		return src;
++
++	fade_buffer.assign(src.begin(), src.end());
++	auto scale = [&](auto *samples) {
++		using Sample = std::remove_pointer_t<decltype(samples)>;
++		for (size_t i = 0; i < frames; ++i) {
++			const float gain = float(done + i) / fade_length;
++			for (unsigned c = 0; c < fade_channels; ++c) {
++				Sample &x = samples[i * fade_channels + c];
++				x = Sample(x * gain);
++			}
++		}
++	};
++
++	if (fade_format == SampleFormat::S16)
++		scale(reinterpret_cast<int16_t *>(fade_buffer.data()));
++	else if (fade_format == SampleFormat::FLOAT)
++		scale(reinterpret_cast<float *>(fade_buffer.data()));
++	else
++		scale(reinterpret_cast<int32_t *>(fade_buffer.data()));
++
++	return {fade_buffer.data(), fade_buffer.size()};
++}
++
+ std::size_t
+ AlsaOutput::Play(std::span<const std::byte> src)
+ {
+@@ -1223,6 +1283,9 @@
+ 	if (src.size() > max_size)
+ 		src = src.first(max_size);
+ 
++	if (fade_left > 0)
++		src = FadeIn(src);
++
+ 	const auto e = pcm_export->Export(src);
+ 	if (e.empty())
+ 		return src.size();

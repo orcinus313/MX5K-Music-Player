@@ -11,18 +11,19 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import time
 import zipfile
 
 WORK = Path("/work")
 PORTS = WORK / "roms/ports"
-PORT = PORTS / "gkdmusic"
+PORT = PORTS / "mx5kmusic"
 MUSIC = WORK / "roms/music"
 CONF = PORT / "conf"
 PAD = WORK / "pad"
 XDG = WORK / "xdg"
-PIDFILE = Path("/tmp/gkdmusic-mpd.pid")
+PIDFILE = Path("/tmp/mx5kmusic-mpd.pid")
 LIGHT = WORK / "backlight/panel/bl_power"  # A plain file stands in for the sysfs control.
 FORMATS = {"flac": ["-c:a", "flac"], "mp3": ["-c:a", "libmp3lame"], "ogg": ["-c:a", "libvorbis"],
            "opus": ["-c:a", "libopus"], "m4a": ["-c:a", "aac"], "aac": ["-c:a", "aac"],
@@ -57,7 +58,7 @@ def tone(path, frequency, *codec, title, album, art=None, track=None, seconds=20
 
 
 def install():
-    with zipfile.ZipFile("/gkdmusic.zip") as archive:
+    with zipfile.ZipFile("/mx5kmusic.zip") as archive:
         for item in archive.infolist():
             assert not item.filename.startswith(("/", "..")) and (item.external_attr >> 28) == 8
         archive.extractall(PORTS)
@@ -79,7 +80,7 @@ def install():
 
 
 def sockets():
-    return glob.glob("/tmp/gkdmusic.*/mpd.sock")
+    return glob.glob("/tmp/mx5kmusic.*/mpd.sock")
 
 
 def mpd(command):
@@ -398,8 +399,21 @@ def screenshot(name):
 
 
 def launch():
-    process = subprocess.Popen(["bash", str(PORTS / "GKD Music Player.sh")], start_new_session=True)
+    # The screen would go dark by itself during the long waits of the tests.
+    choices = PORT / "conf/layout.ui"
+    # Without settings of its own, the launcher copies those of the version named gkdmusic.
+    old = PORTS / "gkdmusic/conf"
+    fresh = not choices.parent.exists()
+    if fresh:
+        old.mkdir(parents=True, exist_ok=True)
+        (old / "layout.ui").write_text("screen-off=0\n")
+    elif not choices.exists():
+        choices.write_text("screen-off=0\n")
+    process = subprocess.Popen(["bash", str(PORTS / "MX5K Music Player.sh")], start_new_session=True)
     wait_for(sockets, "MPD socket")
+    if fresh:
+        assert "screen-off=0" in choices.read_text(), "settings of gkdmusic copied"
+        shutil.rmtree(old.parent)
     wait_for(lambda: "gkd-dap-ui.real" in processes(), "player process")
     wait_for(lambda: "updating_db" not in status(), "library update")
     # The window reads the pad only after its first frame.
@@ -428,7 +442,7 @@ def processes():
 def assert_clean(process, label):
     process.wait(timeout=30)
     assert not processes(), (label, processes())
-    assert not glob.glob("/tmp/gkdmusic*"), glob.glob("/tmp/gkdmusic*")
+    assert not glob.glob("/tmp/mx5kmusic*"), glob.glob("/tmp/mx5kmusic*")
     log = (PORT / "log.txt").read_text()
     shutil.copyfile(PORT / "log.txt", WORK / f"log-{label}.txt")
     assert "did not stop in time" not in log, log
@@ -551,9 +565,10 @@ def scenarios():
     # Language and buttons are three rows above. Each choice acts at once and is stored.
     choices = PORT / "conf/layout.ui"
 
-    def chosen(swapped, language):
-        wait_for(lambda: choices.exists() and choices.read_text() == f"swap-ab={swapped}\nlanguage={language}\n",
-                 f"swap {swapped}, {language}", 5)
+    def chosen(swapped, language, off=0):
+        wait_for(lambda: choices.exists() and
+                 choices.read_text() == f"swap-ab={swapped}\nlanguage={language}\nscreen-off={off}\nfine-volume=1\n",
+                 f"swap {swapped}, {language}, screen off {off}", 5)
 
     press("dpup", "dpup", "a")
     chosen(0, "en")
@@ -573,6 +588,20 @@ def scenarios():
     press("dpdown", "a")
     chosen(0, "ja")
     passed("language and swapped buttons from Settings")
+
+    # The next row chooses how long the screen stays lit without a button.
+    press("dpdown", "a")
+    chosen(0, "ja", 30)
+    time.sleep(25)
+    assert lit(), "the screen went dark too early"
+    wait_for(lambda: not lit(), "screen off by itself", 10)
+    press("a")
+    assert lit(), "a button lights the screen again"
+    time.sleep(1)
+    chosen(0, "ja", 30)  # The waking press did nothing else.
+    press("a", "a", "a", "a")
+    chosen(0, "ja", 0)
+    passed("screen off after a time without buttons")
 
     # Files added or removed while the player runs are noticed on their own.
     shutil.copyfile(MUSIC / "盤A/01.flac", MUSIC / "盤A/02.flac")
@@ -632,7 +661,7 @@ def scenarios():
     process.kill()
     process.wait()
     os.kill(processes()["gkd-dap-ui.real"], signal.SIGKILL)
-    for folder in glob.glob("/tmp/gkdmusic.*"):
+    for folder in glob.glob("/tmp/mx5kmusic.*"):
         shutil.rmtree(folder)
     process = launch()
     assert processes()["mpd.real"] != orphan and not Path(f"/proc/{orphan}").exists()
@@ -647,7 +676,7 @@ def scenarios():
     # A missing card keeps the library.
     (WORK / "roms/away").mkdir()
     MUSIC.rename(WORK / "roms/away/music")
-    choices.write_text("swap-ab=1\nlanguage=en\n")
+    choices.write_text("swap-ab=1\nlanguage=en\nscreen-off=0\n")
     process = launch()
     screenshot("07-english")
     press("leftshoulder", *["dpdown"] * 4, "b")
@@ -739,6 +768,9 @@ case "$1" in
 esac
 """)
     tool.chmod(0o755)
+    keys = WORK / "volume-keys"  # Stands in for the input device of the volume buttons.
+    os.mkfifo(keys)
+    os.environ.update(GKDMUSIC_VOLUME_KEYS=str(keys))
     os.environ.update(GKDMUSIC_SOUND_ROOT=str(system), GKDMUSIC_VOLUME_FILE=str(volume), GKDMUSIC_USB_HOST=str(tool),
                       GKDMUSIC_USB_MODE=str(mode), GKDMUSIC_USB_LOCK=str(WORK / "usb/lock"),
                       STRICT_PCM_FILE=str(sound), ALSA_PLUGIN_DIR=str(WORK / "alsa-lib"))
@@ -779,6 +811,27 @@ esac
     assert math.sqrt(sum(x * x for x in data) / len(data)) > 500 and "error" not in status(), status()
     passed("plumos: sound without a sound server")
 
+    # The player turns MPD's volume. The system's 8 of 20 is -8 dB, nearest to -7.2 dB.
+    def mpd_volume(value):
+        wait_for(lambda: status().get("volume") == str(value), f"MPD volume {value}", 5)
+
+    def key(way, value):
+        """One event of the volume buttons, as the kernel gives it on arm64."""
+        fifo = os.open(keys, os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fifo, struct.pack("<qqHHi", 0, 0, 1, 115 if way > 0 else 114, value))
+        os.close(fifo)
+
+    def button(way, times=1):
+        """The player counts the press; the firmware's service also changes the file."""
+        for _ in range(times):
+            key(way, 1)
+            volume.write_text(f"{min(20, max(0, int(volume.read_text()) + way))}\n")
+            key(way, 0)
+            time.sleep(0.2)
+
+    mpd_volume(88)
+    assert volume.read_text() == "20\n", volume.read_text()
+
     # Changing songs, seeking and choosing another song all interrupt the device.
     mpd("clear")
     for folder in ("盤A", "盤B", "盤A"):
@@ -795,6 +848,60 @@ esac
     playing("1")
     passed("plumos: L2 and R2 keep playing")
 
+    def loudness():
+        time.sleep(1.5)  # What waits in the buffers still has the old volume.
+        size = sound.stat().st_size
+        wait_for(lambda: sound.stat().st_size > size + 100000, "sound to measure", 10)
+        data = array.array("h", sound.read_bytes()[size:size + 100000])
+        return math.sqrt(sum(x * x for x in data) / len(data))
+
+    def exact(percent):
+        """What reaches the device is the song times the volume, rounded once, with no noise added."""
+        factor = int(10 ** ((percent - 100) * 0.03) * 1024 + 0.5)
+        time.sleep(1.5)
+        size = sound.stat().st_size // 4 * 4 + 4
+        wait_for(lambda: sound.stat().st_size > size + 8000, "sound to compare", 10)
+        block = sound.read_bytes()[size:size + 8000]
+        song = status("currentsong")["file"]
+        decoded = array.array("h", subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", MUSIC / song,
+                                                   "-f", "s16le", "-"], capture_output=True, check=True).stdout)
+        expected = array.array("h", ((x * factor + 512) >> 10 for x in decoded)).tobytes()
+        assert block in expected, f"the sound at {percent}% is not the song times {factor}/1024"
+
+    # Ten steps down are 18 dB. The system's own volume stays at full, where it changes nothing.
+    def at_full():
+        wait_for(lambda: volume.read_text() == "20\n", "system volume at full", 5)
+
+    loud = loudness()
+    button(-1, 10)
+    mpd_volume(58)
+    ratio = loudness() / loud
+    print(f"ten steps down: {20 * math.log10(ratio):.1f} dB")
+    assert 0.10 < ratio < 0.16, ratio
+    at_full()
+    button(+1, 14)
+    mpd_volume(100)
+    at_full()
+    exact(100)
+    button(-1)
+    mpd_volume(97)
+    at_full()
+    exact(97)
+    button(-1, 3)
+    mpd_volume(88)
+    # Holding a button goes on, after a pause, as the firmware's service does.
+    key(-1, 1)
+    time.sleep(1)
+    key(-1, 0)
+    time.sleep(0.5)
+    held = int(status()["volume"])
+    assert 88 - 3 * 9 <= held <= 88 - 3 * 3, held
+    button(+1, (88 - held) // 3)
+    mpd_volume(88)
+    at_full()
+    playing(status()["song"])
+    passed("plumos: volume in steps of 1.8 dB")
+
     mpd("repeat 1")
     params.write_text("access: RW_INTERLEAVED\nformat: S16_LE\nrate: 44100 (44100/1)\n")
     time.sleep(1)
@@ -807,8 +914,9 @@ esac
     delay = time.monotonic() - pulled
     print(f"paused {delay * 1000:.0f} ms after the headphones were pulled")
     assert delay < 0.15, delay
+    paused_song = status()["song"]
     params.write_text("closed\n")
-    volume.write_text("0\n")
+    button(-1, 5)
     time.sleep(1)
     turned("08-plumos-pulled")
     time.sleep(1)
@@ -816,27 +924,24 @@ esac
     time.sleep(1)
     assert status()["state"] == "pause", "putting them in again must not start the music"
     press("start")
-    playing("1")
+    playing(paused_song)
     passed("plumos: pulling the headphones pauses")
 
-    # 8 was set with headphones and 0 with the speaker.
-    def volume_is(value):
-        wait_for(lambda: volume.read_text() == f"{value}\n", f"volume {value}", 5)
-
-    volume_is(8)
+    # The speaker was turned five steps down, the headphones were left at 88.
+    mpd_volume(88)
     plugged(False)
-    volume_is(0)
+    mpd_volume(73)
     assert status()["state"] == "pause"
-    volume.write_text("15\n")
-    time.sleep(1)
+    button(+1, 2)
+    mpd_volume(79)
     mpd("play 1")
     playing("1")
     plugged(True)
-    volume_is(8)
+    mpd_volume(88)
     time.sleep(1)
     playing("1")
     kept = PORT / "conf/volumes"
-    wait_for(lambda: kept.exists() and kept.read_text() == "15 8 1\n", "stored volumes", 10)
+    wait_for(lambda: kept.exists() and kept.read_text() == "levels 23 26 system 8 8\n", "stored volumes", 10)
     passed("plumos: speaker and headphones keep their own volume")
 
     # Holding B leads to Now Playing from anywhere; a short press is still "back".
@@ -864,6 +969,38 @@ esac
     hold_b()
     page("15-held-b-on-playing", 0)
     passed("plumos: holding B shows Now Playing")
+
+    # On Now Playing, down from the buttons goes nowhere, and up only to the position and back.
+    # Next or the position would not pause and play again.
+    press("dpdown", "dpdown", "a")
+    wait_for(lambda: status()["state"] == "pause", "pause from the play button")
+    press("dpup", "dpleft", "dpdown", "a")
+    wait_for(lambda: status()["state"] == "play", "play from the play button again")
+    passed("plumos: up and down on Now Playing")
+
+    # Settings, volume row: the system's own volume, with MPD at full; then the fine steps again.
+    choices = PORT / "conf/layout.ui"
+    press("leftshoulder", *["dpup"] * 10, "dpdown", "dpdown", "a")
+    mpd_volume(100)
+    wait_for(lambda: volume.read_text() == "8\n", "system volume of the headphones", 5)
+    wait_for(lambda: "fine-volume=0" in choices.read_text(), "system volume stored", 5)
+    turned("17-plumos-system-volume")
+    button(-1)
+    time.sleep(1)
+    assert status()["volume"] == "100" and volume.read_text() == "7\n", (status()["volume"], volume.read_text())
+    # Back to the software volume, the system mutes for a second what MPD made at full.
+    pad("+a", "-a")
+    seen = set()
+    began = time.monotonic()
+    while volume.read_text() != "20\n" and time.monotonic() - began < 5:
+        seen.add(volume.read_text())
+        time.sleep(0.01)
+    assert "0\n" in seen and volume.read_text() == "20\n", (seen, volume.read_text())
+    mpd_volume(88)
+    wait_for(lambda: "fine-volume=1" in choices.read_text(), "fine volume stored", 5)
+    wait_for(lambda: kept.read_text() == "levels 23 26 system 8 7\n", "both volumes stored", 10)
+    press("rightshoulder")
+    passed("plumos: system volume chosen in Settings")
 
     # Holding down runs to the last row of Settings; library update is two above it.
     press("leftshoulder")
@@ -913,11 +1050,17 @@ esac
     pull_dac()
 
     shutil.copyfile(MUSIC / "盤B/01.flac", card / "Music/カード.flac")
-    # Headphones were put in while the player was closed.
-    assert kept.read_text() == "15 8 0\n" and volume.read_text() == "15\n", (kept.read_text(), volume.read_text())
+    # The system's own volume is given back; the player's come again with the next start.
+    assert kept.read_text() == "levels 23 26 system 8 7\n" and volume.read_text() == "8\n", (kept.read_text(), volume.read_text())
+    # Without the input device of the buttons, the file is kept a step below full.
+    del os.environ["GKDMUSIC_VOLUME_KEYS"]
     plugged(True)
     process = launch()
-    volume_is(8)
+    mpd_volume(88)
+    assert volume.read_text() == "19\n", volume.read_text()
+    volume.write_text("18\n")
+    mpd_volume(85)
+    assert volume.read_text() == "19\n", volume.read_text()
     assert files() == {"カード.flac"}, files()
     pad("+back", "+start")
     assert_clean(process, "plumos-music-folder")
