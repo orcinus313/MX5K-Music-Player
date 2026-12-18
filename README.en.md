@@ -1,0 +1,51 @@
+# MX5K Music Player
+
+[日本語](README.md) | English
+
+A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS (GKD Pixel2). It only reads your music files and does not use the network.
+
+## Features
+
+- Browse by album, artist, genre, folder, all songs and favorites. A song chosen in an album or folder plays on to the end.
+- Search with an on-screen keyboard (titles, artists, albums, folders and file names)
+- Plays FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV and AIFF (the playback engine is Music Player Daemon)
+- Japanese and English screens; A and B can be swapped
+- Switches by itself to a layout with larger text on small screens such as 640×480
+- Turn off only the screen (hold SELECT), and turn it off after a time without buttons
+- Pauses when headphones or a USB DAC are unplugged; separate volumes for the speaker and headphones
+- On plumOS, a software volume in 30 steps of 1.8 dB, or the device's own system volume
+
+## Using it
+
+Installing and the controls are described in the user manual.
+
+- [Manual (English)](portmaster/port/README.en.md)
+- [説明書（日本語）](portmaster/port/README.md)
+
+## Tested on
+
+| Device and system | Status |
+|---|---|
+| GKD PIXEL 2 (640×480), plumOS 0.1.5 | Tested on the device (USB DACs cannot be used: the system does not support them) |
+| GKD PIXEL 2, iUX ROCKNIX | Screen, buttons and screen-off tested on the device |
+| GKD 350H Ultra | Not yet tested on the device |
+
+The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).
+
+## Building
+
+The ZIP is cross-built for arm64 in Ubuntu 22.04 under Docker. The steps, the list of patches and the tests are in [portmaster/README.md](portmaster/README.md) (in Japanese). The current steps expect the developer's local copies of the sources and the font.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `apps/gkd-dap-ui` | The player's screens (SDL2, C++17) |
+| `portmaster/` | The PortMaster edition: launcher, patches, build, tests and manuals |
+| `br2-external/`, `scripts/`, `docs/` | An earlier experiment with a dedicated microSD boot image (Buildroot). Overview in [docs/buildroot-phase4a.md](docs/buildroot-phase4a.md) (in Japanese) |
+
+## License
+
+The license of the player's screens (`apps/gkd-dap-ui`) has not been decided yet. Until it is, the ZIP is not published.
+
+The ZIP includes Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT) and Noto Sans CJK JP (OFL-1.1). The versions and URLs used are in [portmaster/sources.tsv](portmaster/sources.tsv).
