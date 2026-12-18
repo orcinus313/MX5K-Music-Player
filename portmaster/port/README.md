@@ -1,5 +1,7 @@
 # MX5K Music Player（PortMaster版）
 
+日本語 | [English](README.en.md)
+
 GKD 350H Ultra（1600×1440）向けのローカル音楽プレーヤー。画面表示は日本語と英語（「Settings」の「言語 / Language」で切り替え）。ROCKNIX系のOSと、plumOS（GKD Pixel2）に対応します。ネットワークは使いません。640×480などの小さい画面では、文字の大きい専用の配置に自動で切り替わります。
 
 ## 入れ方
@@ -60,7 +62,7 @@ plumOSでは、本体の音量ボタンで、アプリが音量を30段階（1�
 
 「Settings」の「言語 / Language」で決定を押すたびに、日本語と英語が切り替わります。曲名、アルバム名、アーティスト名は訳しません。
 
-To use the player in English, press R three times to open Settings, go down to "言語 / Language" and press the confirm button. Song, album and artist names stay as they are in your files.
+To use the player in English, press R three times to open Settings, go down to "言語 / Language" and press the confirm button. Song, album and artist names stay as they are in your files. The whole manual in English is in `README.en.md`.
 
 ## USB DAC（GKD Pixel2のplumOS）
 

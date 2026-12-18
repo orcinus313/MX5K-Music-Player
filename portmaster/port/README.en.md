@@ -1,0 +1,85 @@
+# MX5K Music Player (PortMaster edition)
+
+[日本語](README.md) | English
+
+A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS (GKD Pixel2), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
+
+## Installing
+
+Put the ZIP, without unpacking it, in `roms/ports/autoinstall` and start PortMaster. To install by hand, put `MX5K Music Player.sh` and the `mx5kmusic` folder in `roms/ports`.
+
+If you used the earlier version, called GKD Music Player, install the new one and start it. The first start copies the library, queue, playlists, favorites and settings from `gkdmusic/conf` to `mx5kmusic/conf`. Once you have checked that it works, delete `GKD Music Player.sh` and the `gkdmusic` folder from `roms/ports`.
+
+Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them.
+
+On plumOS (GKD Pixel2), the music folder is `Music` at the top of the card (`PLUMOS_USER`). If `Music` is empty and `roms/music` holds songs, that folder is used instead. To install by hand, use `roms/ports` as well.
+
+Formats: FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF.
+
+## Controls
+
+Buttons are named as printed on the device.
+
+| Button | Action |
+|---|---|
+| D-pad | Select. In lists, hold up or down to keep moving. On Now Playing, up and down move between the position bar and the row of buttons, and left and right choose a button (on the position bar they move 5 seconds; confirm to jump there) |
+| B / A | Confirm / Back (A / B on plumOS for the GKD Pixel2; follow the hints at the bottom of the screen) |
+| L / R | Switch screens |
+| L2 | Previous song within the first 3 seconds of a song, otherwise back to the start of the song (works on every screen) |
+| R2 | Next song (works on every screen) |
+| Hold Back (about 0.5 s) | Go to Now Playing from any screen. A short press acts when you let go |
+| START | Play / pause |
+| X | Stop |
+| Y | Menu (on Now Playing, switch the layout) |
+| Hold SELECT (about 1 s) | Turn off only the screen; the music goes on |
+| SELECT + START | Quit (hold SELECT and press START) |
+
+Confirm and Back can be swapped with "Swap A/B Buttons" (A/Bボタンの入れ替え) in Settings. The change takes effect at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing.
+
+When no button is pressed for a while, the screen turns off by itself. Each press of confirm on "Power" (電源管理) in Settings changes the time: 30 s, 1 min, 3 min, 5 min, never. The default is 1 minute.
+
+While the screen is off, any button in the table above turns it back on. That press only wakes the screen and does nothing else. The volume buttons work with the screen off. If the device cannot switch its backlight, this feature is not shown.
+
+When you choose a song in an album, the player plays from that song to the end of the album and stops. Press START after it stops to play again from the first track. With repeat on, it goes back to the first track without stopping. The queue is replaced by all the songs of that album. Songs chosen under "Folders" and "Genres" behave the same way. A song chosen under "All Songs", "Search" or "Favorites" is added to the queue on its own and played.
+
+Songs in a folder are sorted by track number. A folder with songs that have no number, or share a number, is sorted by file name. Songs in a genre are grouped by album.
+
+In the "Artists" list, press Y and choose "Play All Songs of This Artist" to put all of that artist's songs in the queue and play them from the start, in album order. Songs by other artists on the same albums are left out.
+
+"Search" shows an on-screen keyboard. Type and press START (or "OK") to search. It looks in song titles, artist names, album names, folder names and file names (without the extension). Upper and lower case, hiragana and katakana, and full-width and half-width characters count as the same. Words separated by spaces must all be found in a song. Kanji cannot be typed, so search for kana or letters that appear in the names, not for their readings. On the results, press Y and choose "Play the Album with This Song" to play that album from its first track, or to change the search.
+
+You can also quit with "Quit" (アプリを終了) in Settings. Quitting stops the music. The next start restores the last queue, paused, with the play button selected. Use the device's volume buttons for the volume. The power button puts the device to sleep and stops the music.
+
+When headphones or a USB DAC are unplugged, the music pauses. It does not start again by itself when you plug them back in; press START.
+
+On plumOS, the device's volume buttons set the player's own volume in 30 steps (1.8 dB each, down to about -60 dB). That is finer than the device's own 20 steps and goes much quieter. The top step is 0 dB, where the sound is passed on unchanged. At every step the device's own volume is kept at full, so that it does not touch the sound. The device's volume indicator may move for a moment when you press a volume button; it goes straight back. Now Playing shows the current volume, such as "-7.2 dB".
+
+Press confirm on "Volume" (音量設定) in Settings to switch between "Software volume" and "System volume". When you switch from System volume back to Software volume, the sound is muted for about a second so that nothing plays loud. With System volume the player leaves the sound alone, and the volume buttons change the device's own volume in 20 steps. Use it to compare the two, or if you prefer the device's volume.
+
+The speaker and headphones each keep their own volume, with either method. Set each with the volume buttons while it is in use, and the volume follows when you plug or unplug headphones. When you quit, the device's volume goes back to what it was before the player started.
+
+## Language
+
+Each press of confirm on "言語 / Language" in Settings switches between Japanese and English. Song, album and artist names are not translated.
+
+To switch to English the first time, press R three times to open Settings, go down to "言語 / Language" and press the confirm button.
+
+## USB DAC (plumOS on the GKD Pixel2)
+
+plumOS 0.1.5 cannot use USB DACs (the device has no USB audio driver). On a plumOS that supports them, these steps should work.
+
+The USB port is normally set for charging, so a DAC is not seen just by plugging it in.
+
+1. Unplug the charging cable and plug in the USB DAC.
+2. In Settings, choose "Audio Output" (音声出力) and press confirm.
+3. When "Connected to the USB DAC" (USB DACに接続しました) appears, the sound moves to the DAC.
+
+Unplugging the DAC or quitting the player sets the port back to charging. If the player says it found nothing, the `USB DAC:` line in `mx5kmusic/log.txt` lists the devices that were seen.
+
+## Settings and log
+
+`mx5kmusic/conf/` holds the library index, queue, playlists, favorites, screen layout, the language, button and screen-off settings, the volume of each output, and small copies of the album art. If something does not work, look at `mx5kmusic/log.txt`.
+
+## Included software
+
+Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT), Noto Sans CJK JP (OFL-1.1). The licence texts are in `mx5kmusic/licenses/`.

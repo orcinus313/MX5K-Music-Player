@@ -53,7 +53,7 @@ def main():
     manifest["attr"]["min_glibc"] = required_glibc((port / "bin").iterdir())
     (tree / "port.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     # PortMaster installs the ZIP's port directory, so its metadata lives there as well.
-    for name in ("port.json", "README.md", "gameinfo.xml", "screenshot.png"):
+    for name in ("port.json", "README.md", "README.en.md", "gameinfo.xml", "screenshot.png"):
         if (tree / name).exists():
             shutil.move(tree / name, port / name)
     assert set(manifest["items"]) == {p.name for p in tree.iterdir()} == {SCRIPT, PORT}
