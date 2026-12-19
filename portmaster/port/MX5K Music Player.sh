@@ -101,8 +101,67 @@ hardware() {
 ZYPEROS_PIXEL2=""
 [ "$CFW_NAME" = "ZyperOS" ] && hardware '^gamekiddy,gkd-pixel2$' && ZYPEROS_PIXEL2=1
 
+### KNULLI on the TrimUI Brick and its relatives. The sound server converts every song to 48 kHz
+### and 16 bits, and its volume is nearly silent below 20%. Alone on the chip (Allwinner A133),
+### each song keeps its own sample rate, and the player turns the digital volume of the chip.
+KNULLI=""
+case "$CFW_NAME" in [Kk][Nn][Uu][Ll][Ll][Ii]) KNULLI=1 ;; esac
+KROOT="$GKDMUSIC_KNULLI_ROOT"
+CHIP=""
+CHIP_CONTROL="name='digital volume'"
+CHIP_FULL=""
+# The value at which the system leaves the control. It outlives a launcher that was killed.
+CHIP_KEPT=/tmp/mx5kmusic-chip-volume
+SYSTEM_VOLUME=""
+knulli_chip() {
+  local sink value
+  case "$(cat "$KROOT/boot/boot/knulli.board" 2>/dev/null)" in trimui-*) ;; *) return 1 ;; esac
+  [ -z "$(setting SOUND_DEVICE)" ] || { echo "Sound chip: not used, SOUND_DEVICE is set"; return 1; }
+  sink=$(LANG=C timeout 5 pactl get-default-sink 2>/dev/null)
+  # Bluetooth and other outputs stay with the sound server.
+  case "$sink" in *sndcodec*) ;; *) echo "Sound chip: not used, the output is ${sink:-unknown}"; return 1 ;; esac
+  value=$(cat "$CHIP_KEPT" 2>/dev/null)
+  [ -n "$value" ] || value=$(amixer -c 0 cget "$CHIP_CONTROL" 2>/dev/null | sed -n 's/^ *: values=\([0-9][0-9]*\).*/\1/p')
+  [ -n "$value" ] || { echo "Sound chip: no volume control"; return 1; }
+  # The server lets go of the chip, and takes it again by itself when something plays.
+  timeout 5 pactl suspend-sink "$sink" 1
+  for _ in 1 2 3 4 5; do
+    if head -c 17640 /dev/zero | timeout 5 aplay -q -t raw -D "${GKDMUSIC_CHIP:-hw:0,0}" -f S16_LE -r 44100 -c 2 -; then
+      echo "$value" > "$CHIP_KEPT"
+      CHIP_FULL="$value"
+      return 0
+    fi
+    sleep 0.3
+  done
+  echo "Sound chip: it cannot be opened"
+  return 1
+}
+if [ -n "$KNULLI" ] && knulli_chip; then
+  CHIP="${GKDMUSIC_CHIP:-hw:0,0}"
+  SYSTEM_VOLUME=$(timeout 5 knulli-audio getSystemVolume)
+  case "$SYSTEM_VOLUME" in
+    ""|*[!0-9]*)
+      # On the TrimUI Brick it may say nothing.
+      SYSTEM_VOLUME=$(LANG=C timeout 5 pactl get-sink-volume @DEFAULT_SINK@ | sed -n 's/^[^%]*[^0-9%]\([0-9][0-9]*\)%.*/\1/p' | head -n 1)
+      ;;
+  esac
+fi
+
 ### Sound server where there is one, otherwise ALSA with the firmware's device.
-if [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
+if [ -n "$CHIP" ]; then
+  # The driver takes any rate without an error, but has a clock only for these.
+  OUTPUT="type \"alsa\"
+  device \"$CHIP\"
+  fallback_device \"default\"
+  upper_24bit \"yes\"
+  allowed_formats \"48000:*:2 44100:*:2 96000:*:2 192000:*:2 32000:*:2 24000:*:2 22050:*:2 16000:*:2 12000:*:2 11025:*:2 8000:*:2\"
+  close_on_pause \"no\"
+  always_on \"yes\""
+  SOUND=(--alsa --chip-volume "0:digital volume:$CHIP_FULL" --chip-store "$CONFDIR/chip-volumes"
+    --headphone-gain "Headphone Volume:3"  # As in KNULLI's trimui-volume-attenuate.
+    --start-volume "${SYSTEM_VOLUME:-50}")
+  echo "Sound: ALSA $CHIP, full volume at $CHIP_FULL, system volume ${SYSTEM_VOLUME:-unknown}"
+elif [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
   OUTPUT="type \"pulse\"
   server \"unix:$PULSE\""
   SOUND=(--pulse-socket "$PULSE")
@@ -168,7 +227,25 @@ for light in "${GKDMUSIC_BACKLIGHT_ROOT:-/sys/class/backlight}"/*; do
     break
   fi
 done
-echo "Backlight: ${BACKLIGHT:-none}"
+# The TrimUI Brick has no such control; KNULLI's own program turns its screen off.
+SCREEN_TOOL=""
+if [ -z "$BACKLIGHT" ] && [ -n "$KNULLI" ] && tool=$(command -v knulli-brightness) && grep -q dispoff "$tool"; then
+  SCREEN_TOOL="$tool"
+fi
+echo "Backlight: ${BACKLIGHT:-${SCREEN_TOOL:-none}}"
+
+### KNULLI dims the screen and mutes the sound after some minutes without a button, and then
+### sleeps. It waits for as long as this file is there, which is while music plays.
+PLAYING_FILE=""
+KNULLI_OPTIONS=()
+if [ -n "$KNULLI" ]; then
+  if [ -d "$KROOT/var/run/battery-saver" ]; then
+    PLAYING_FILE="$KROOT/var/run/battery-saver/mx5kmusic.pause"
+    KNULLI_OPTIONS+=(--playing-file "$PLAYING_FILE")
+  fi
+  # It names the buttons of a port by their place, unless it was told to use the Xbox layout.
+  [ -e "$KROOT/var/run/ports_xbox_layout.flag" ] || KNULLI_OPTIONS+=(--printed-buttons)
+fi
 
 mpd_pid=""
 ui_pid=""
@@ -203,7 +280,19 @@ cleanup() {
     echo "Turning the screen back on"
     echo 0 > "$BACKLIGHT/bl_power"
   fi
+  # This file is there while the screen is off.
+  if [ -n "$SCREEN_TOOL" ] && [ -e "$KROOT/var/run/knulli-brightness" ]; then
+    echo "Turning the screen back on"
+    "$SCREEN_TOOL" dispon
+  fi
+  [ -n "$PLAYING_FILE" ] && rm -f "$PLAYING_FILE"
   stop_mpd "$mpd_pid"
+  # Only now, when nothing plays that would suddenly be loud. The volume buttons have also
+  # moved the system's volume.
+  if [ -n "$CHIP" ]; then
+    amixer -q -c 0 cset "$CHIP_CONTROL" "$CHIP_FULL" >/dev/null && rm -f "$CHIP_KEPT"
+    [ -n "$SYSTEM_VOLUME" ] && knulli-audio setSystemVolume "$SYSTEM_VOLUME" >/dev/null
+  fi
   if [ -n "$VOLUME_BEFORE" ] && [ -w "$VOLUME_FILE" ]; then
     echo "$VOLUME_BEFORE" > "$VOLUME_FILE.mx5kmusic" && mv -f "$VOLUME_FILE.mx5kmusic" "$VOLUME_FILE"
     # The firmware may have stored the player's value for the next start.
@@ -260,6 +349,7 @@ done
 
 BLANK=()
 [ -n "$BACKLIGHT" ] && BLANK=(--backlight "$BACKLIGHT")
+[ -n "$SCREEN_TOOL" ] && BLANK=(--screen-tool "$SCREEN_TOOL")
 
 ### GKD firmware v37 turns the backlight off through this hook.
 WAKE=()
@@ -273,7 +363,7 @@ fi
   --settings "$CONFDIR/layout" --history "$CONFDIR/history" \
   --favorites "$CONFDIR/favorites" --playlist-dir "$CONFDIR/playlists" \
   --thumbnail-dir "$CONFDIR/thumbnails" \
-  "${BATTERY[@]}" "${BLANK[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
+  "${BATTERY[@]}" "${BLANK[@]}" "${KNULLI_OPTIONS[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
 ui_pid=$!
 wait "$ui_pid"
 echo "Player exit code: $?"

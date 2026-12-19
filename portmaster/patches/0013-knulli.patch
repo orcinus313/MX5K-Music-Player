@@ -1,0 +1,460 @@
+--- a/src/blank.hpp
++++ b/src/blank.hpp
+@@ -5,28 +5,39 @@
+ #include <chrono>
+ #include <fstream>
+ #include <set>
++#include <spawn.h>
+ #include <string>
++#include <sys/wait.h>
++#include <time.h>
++#include <unistd.h>
+ #include <utility>
+ 
++extern char** environ;
++
+ // Turns only the backlight off while music keeps playing. Holding SELECT blanks the
+ // screen; the next player button lights it again and does nothing else.
+ class Blank {
+ public:
+     enum class Result { Pass, Drop, Woke };
+-    explicit Blank(std::string directory)
+-        : power_(directory.empty() ? "" : std::move(directory) + "/bl_power") {}
++    // Without a backlight to write to, tool is the firmware's program that takes "dispoff" and "dispon".
++    Blank(std::string directory, std::string tool)
++        : power_(directory.empty() ? "" : std::move(directory) + "/bl_power"), tool_(std::move(tool)) {}
+     ~Blank() { light(); }
+     Blank(const Blank&) = delete;
+     Blank& operator=(const Blank&) = delete;
+ 
+-    bool available() const { return !power_.empty(); }
++    bool available() const { return !power_.empty() || !tool_.empty(); }
+     // The firmware lights the panel itself after a suspend, so ask the device.
+     bool dark() {
+-        if (off_ && read() == 0) off_ = false;
++        if (off_ && power_.empty()) {
++            // The panel stays dark after a suspend, whose power button the player never sees.
++            if (slept() - slept_ > 0.5) light();
++        } else if (off_ && read() == 0) off_ = false;
+         return off_;
+     }
+     void light() {
+-        if (off_) write(0);
++        if (off_ && power_.empty()) run("dispon");
++        else if (off_) write(0);
+         off_ = false;
+     }
+     Result filter(const SDL_Event& event) {
+@@ -76,6 +87,10 @@
+         return fired_ = true;
+     }
+     bool blank() {
++        if (power_.empty()) {
++            slept_ = slept();
++            return off_ = run("dispoff");
++        }
+         write(powerDown);
+         off_ = read() == powerDown;
+         if (!off_) write(0);
+@@ -91,8 +106,45 @@
+     }
+     void write(int value) const { std::ofstream(power_) << value << '\n'; }
+ 
+-    std::string power_;
++    // Seconds that the device has spent suspended.
++    static double slept() {
++        timespec all{}, awake{};
++        clock_gettime(CLOCK_BOOTTIME, &all);
++        clock_gettime(CLOCK_MONOTONIC, &awake);
++        return static_cast<double>(all.tv_sec - awake.tv_sec) + (all.tv_nsec - awake.tv_nsec) / 1e9;
++    }
++    bool run(const char* verb) {
++        std::string name = verb;
++        char* args[] = {tool_.data(), name.data(), nullptr};
++        pid_t pid = 0;
++        int status = 0;
++        return posix_spawnp(&pid, tool_.c_str(), nullptr, nullptr, args, environ) == 0 &&
++               waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
++    }
++
++    std::string power_, tool_;
++    double slept_ = 0;
+     bool off_ = false, holding_ = false, fired_ = false;
+     std::chrono::steady_clock::time_point since_{};
+     std::set<std::pair<bool, int>> swallowed_;
+ };
++
++// A file that is there only while music plays. Firmware that saves power after a time without
++// buttons waits for as long as it finds one.
++class PlayingFile {
++public:
++    explicit PlayingFile(std::string path) : path_(std::move(path)) {}
++    ~PlayingFile() { set(false); }
++    PlayingFile(const PlayingFile&) = delete;
++    PlayingFile& operator=(const PlayingFile&) = delete;
++    void set(bool playing) {
++        if (path_.empty() || playing == there_) return;
++        there_ = playing;
++        if (playing) std::ofstream(path_).flush();
++        else unlink(path_.c_str());
++    }
++
++private:
++    std::string path_;
++    bool there_ = false;
++};
+--- a/src/input.hpp
++++ b/src/input.hpp
+@@ -19,6 +19,19 @@
+     std::set<std::pair<SDL_JoystickID, int>> held_;
+ };
+ 
++// Some systems name the buttons by their place, as on an Xbox pad, whatever is printed on them.
++// This turns the names into those printed on a pad with A on the right and X at the top.
++inline void namePrinted(SDL_Event& event) {
++    if (event.type != SDL_CONTROLLERBUTTONDOWN && event.type != SDL_CONTROLLERBUTTONUP) return;
++    switch (event.cbutton.button) {
++    case SDL_CONTROLLER_BUTTON_A: event.cbutton.button = SDL_CONTROLLER_BUTTON_B; break;
++    case SDL_CONTROLLER_BUTTON_B: event.cbutton.button = SDL_CONTROLLER_BUTTON_A; break;
++    case SDL_CONTROLLER_BUTTON_X: event.cbutton.button = SDL_CONTROLLER_BUTTON_Y; break;
++    case SDL_CONTROLLER_BUTTON_Y: event.cbutton.button = SDL_CONTROLLER_BUTTON_X; break;
++    default: break;
++    }
++}
++
+ // Holding one button does something else than pressing it, so a press counts when the
+ // button is let go.
+ class Hold {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -40,9 +40,11 @@
+ struct Options {
+     std::string font, socket, capture, exercise, settings, history, pulse, battery, music, favoriteFile, playlistDir;
+     std::string replaygainWorker, replaygainState, initProbe, backlight, soundRoot, volumeFile, usbTool, headphonePin, volumeStore, thumbnailDir;
++    std::string chipVolume, chipStore, screenTool, playingFile;
+     std::vector<std::string> art;
+     int idleGraceMs = 0, volumeSteps = 0;
+-    int speakerLevel = 0;
++    int speakerLevel = 0, startVolume = 100;
++    bool printedButtons = false;
+     bool v37BacklightWake = false, updateLibrary = false, alsa = false;
+     bool trace = false, fullscreen = false, top = false, software = false;
+ };
+@@ -84,6 +86,12 @@
+         else if (key == "--volume-file") o.volumeFile = value();
+         else if (key == "--volume-steps") o.volumeSteps = std::atoi(value().c_str());
+         else if (key == "--speaker-level") o.speakerLevel = std::atoi(value().c_str());
++        else if (key == "--chip-volume") o.chipVolume = value();
++        else if (key == "--chip-store") o.chipStore = value();
++        else if (key == "--start-volume") o.startVolume = std::atoi(value().c_str());
++        else if (key == "--screen-tool") o.screenTool = value();
++        else if (key == "--playing-file") o.playingFile = value();
++        else if (key == "--printed-buttons") o.printedButtons = true;
+         else if (key == "--usb-tool") o.usbTool = value();
+         else if (key == "--volume-store") o.volumeStore = value();
+         else if (key == "--headphone-pin") o.headphonePin = value();
+@@ -199,6 +207,7 @@
+         loadChoices();
+         screen.canFindUsb = usbTool.available();
+         screen.keepsVolumes = soundWatch.keepsVolumes();
++        screen.turnsChip = soundWatch.turnsChip();
+         // The button to play is what one wants first.
+         if (player && opts.exercise.empty()) screen.focus = focus[static_cast<int>(Page::Playing)] = 2;
+         initStep("controller-open", [&] {
+@@ -1119,7 +1128,8 @@
+     ReplayGain replaygain;
+     std::string thumbActive;
+     sound::Watch soundWatch{opts.soundRoot, opts.headphonePin, opts.socket,
+-                           opts.volumeFile, opts.volumeSteps, opts.volumeStore, opts.speakerLevel};
++                           opts.volumeFile, opts.volumeSteps, opts.volumeStore, opts.speakerLevel,
++                           opts.chipVolume, opts.chipStore, opts.startVolume};
+     sound::UsbTool usbTool{opts.usbTool};
+     bool searchingUsb = false, pauseSeen = false;
+     std::string pauseNotice;
+@@ -1304,7 +1314,8 @@
+         int lastDrawableWidth = 0, lastDrawableHeight = 0;
+         V37Screen panel(opts.v37BacklightWake, opts.trace);
+         WakeGate wakeGate;
+-        Blank blank(opts.backlight);
++        Blank blank(opts.backlight, opts.screenTool);
++        PlayingFile playingFile(opts.playingFile);
+         app.screen.canBlank = blank.available();
+         Hold hold;
+         Repeat repeat;
+@@ -1379,6 +1390,7 @@
+             if (SDL_WaitEventTimeout(&e, repeat.wait(100))) {
+                 do {
+                     if (!triggers.translate(e)) continue;
++                    if (opts.printedButtons) namePrinted(e);
+                     dirty = dispatch(e) || dirty;
+                     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+                         lastActivity = Clock::time_point::min();
+@@ -1411,6 +1423,7 @@
+                 dirty = true;
+             }
+             dirty = app.poll() || dirty;
++            playingFile.set(app.playback.connected && app.playback.playing);
+             if (panel.poll()) {
+                 nextPanelSample = Clock::time_point::min();
+                 dirty = true;
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -16,6 +16,7 @@
+ #include <fstream>
+ #include <linux/gpio.h>
+ #include <linux/input.h>
++#include <memory>
+ #include <mpd/client.h>
+ #include <sound/asound.h>
+ #include <spawn.h>
+@@ -58,7 +59,13 @@
+ inline int volumePercent(int level) {
+     return level <= 0 ? 0 : level == 1 ? 1 : level == 2 ? 10 : 19 + (level - 3) * 3;
+ }
+-inline double volumeDecibels(int level) { return (volumePercent(level) - 100) * 0.6; }
++// Where the sound chip has a volume of its own for the player, in units of 1.16 dB, a step is one
++// or two of them.
++inline std::atomic<bool> chipSteps{false};
++inline int chipUnits(int level) { return (volumeLevels - level) * 3 / 2; }
++inline double volumeDecibels(int level) {
++    return chipSteps ? chipUnits(level) * -1.16 : (volumePercent(level) - 100) * 0.6;
++}
+ inline std::string levelText(int level) {
+     if (level <= 0) return "-∞ dB";
+     if (level >= volumeLevels) return "0 dB";
+@@ -504,6 +511,157 @@
+     std::chrono::steady_clock::time_point since_{}, retry_{}, repeat_{}, quietUntil_{};
+ };
+ 
++// The volume buttons, read beside the firmware's own service.
++class VolumeKeys {
++public:
++    VolumeKeys() {
++        if (const char* path = std::getenv("GKDMUSIC_VOLUME_KEYS")) {
++            add(path, true);
++            return;
++        }
++        for (int i = 0; i < 32; ++i) add("/dev/input/event" + std::to_string(i), false);
++    }
++    ~VolumeKeys() { for (const int fd : files_) ::close(fd); }
++    VolumeKeys(const VolumeKeys&) = delete;
++    VolumeKeys& operator=(const VolumeKeys&) = delete;
++
++    // Steps up or down since the last call. A held button goes on.
++    int steps() {
++        const auto now = std::chrono::steady_clock::now();
++        int steps = 0;
++        for (const int fd : files_) {
++            input_event event{};
++            while (::read(fd, &event, sizeof event) == static_cast<ssize_t>(sizeof event)) {
++                if (event.type != EV_KEY) continue;
++                // With MENU the same buttons change the brightness.
++                if (event.code == BTN_MODE) menu_ = event.value != 0;
++                if (event.code != KEY_VOLUMEUP && event.code != KEY_VOLUMEDOWN) continue;
++                const int way = event.code == KEY_VOLUMEUP ? 1 : -1;
++                // Two devices may report the same press.
++                if (event.value == 1 && held_ != way && !menu_) {
++                    steps += way;
++                    held_ = way;
++                    repeat_ = now + std::chrono::milliseconds(450);
++                } else if (event.value == 0 && way == held_) held_ = 0;
++            }
++        }
++        if (held_ && now >= repeat_) {
++            steps += held_;
++            repeat_ = now + std::chrono::milliseconds(120);
++        }
++        return steps;
++    }
++
++private:
++    void add(const std::string& path, bool any) {
++        const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0) return;
++        constexpr unsigned bits = 8 * sizeof(unsigned long);
++        std::array<unsigned long, KEY_MAX / bits + 1> keys{};
++        const auto has = [&](unsigned code) { return (keys[code / bits] >> code % bits & 1) != 0; };
++        if (!any && (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys.data()) < 0 ||
++                     !((has(KEY_VOLUMEUP) && has(KEY_VOLUMEDOWN)) || has(BTN_MODE)))) ::close(fd);
++        else files_.push_back(fd);
++    }
++    std::vector<int> files_;
++    bool menu_ = false;
++    int held_ = 0;
++    std::chrono::steady_clock::time_point repeat_{};
++};
++
++// On a sound chip that nobody else uses, the player turns the chip's own digital volume, so the
++// samples reach the chip unchanged. One level is kept for the speaker and one for headphones.
++class ChipVolume {
++public:
++    // control is "<card>:<name>:<value at full volume>". That value is near one end of the
++    // range, and which end depends on the kernel; the sound gets quieter towards the other. percent is the system's volume, whose
++    // curve is that of PulseAudio; the first start begins about as loud.
++    ChipVolume(const std::string& root, const std::string& control, std::string store, int percent)
++        : store_(std::move(store)) {
++        const auto first = control.find(':'), last = control.rfind(':');
++        if (first == std::string::npos || first == last) return;
++        const std::string name = control.substr(first + 1, last - first - 1);
++        full_ = std::atoi(control.c_str() + last + 1);
++        fd_ = ::open((root + "/dev/snd/controlC" + control.substr(0, first)).c_str(), O_RDWR | O_CLOEXEC);
++        snd_ctl_elem_list list{};
++        std::vector<snd_ctl_elem_id> ids;
++        if (fd_ >= 0 && ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_LIST, &list) >= 0 && list.count) {
++            ids.resize(list.count);
++            list.space = list.count;
++            list.pids = ids.data();
++            if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0) list.used = 0;
++        }
++        for (unsigned i = 0; i < std::min<std::size_t>(list.used, ids.size()); ++i)
++            if (name == reinterpret_cast<const char*>(ids[i].name)) numid_ = ids[i].numid;
++        snd_ctl_elem_info info{};
++        info.id.numid = numid_;
++        if (numid_ && ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_INFO, &info) < 0) numid_ = 0;
++        most_ = static_cast<int>(info.value.integer.max);
++        std::printf("Chip volume: %s %s, full at %d of %d\n", name.c_str(), numid_ ? "found" : "not found", full_, most_);
++        std::fflush(stdout);
++        if (!numid_) return;
++        chipSteps = true;
++        keys_ = std::make_unique<VolumeKeys>();
++        int start = 1;
++        const double decibels = 60 * std::log10(std::clamp(percent, 1, 100) / 100.0);
++        for (int level = 2; level <= volumeLevels; ++level)
++            if (std::abs(volumeDecibels(level) - decibels) < std::abs(volumeDecibels(start) - decibels)) start = level;
++        levels_ = {start, start};
++        std::ifstream input(store_);
++        std::string kind;
++        int speaker = 0, phones = 0;
++        if (input >> kind >> speaker >> phones && kind == "levels")
++            levels_ = {std::clamp(speaker, 0, volumeLevels), std::clamp(phones, 0, volumeLevels)};
++    }
++    ~ChipVolume() {
++        keep();
++        if (fd_ >= 0) ::close(fd_);
++    }
++    ChipVolume(const ChipVolume&) = delete;
++    ChipVolume& operator=(const ChipVolume&) = delete;
++
++    bool available() const { return numid_ != 0; }
++    // route is 0 for the speaker and 1 for headphones.
++    void follow(int route) {
++        const auto now = std::chrono::steady_clock::now();
++        auto& level = levels_[route];
++        if (const int steps = keys_->steps()) {
++            level = std::clamp(level + steps, 0, volumeLevels);
++            changed_ = true;
++            since_ = now;
++        }
++        ownVolume = level;
++        // Asked every time: the chip may forget its volume in a suspend.
++        const int units = level <= 0 ? most_ : chipUnits(level);
++        const int want = std::clamp(full_ * 2 < most_ ? full_ + units : full_ - units, 0, most_);
++        snd_ctl_elem_value value{};
++        value.id.numid = numid_;
++        if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_READ, &value) >= 0 && value.value.integer.value[0] != want) {
++            value.value.integer.value[0] = want;
++            ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_WRITE, &value);
++        }
++        if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
++    }
++
++private:
++    void keep() {
++        if (!changed_ || store_.empty()) return;
++        changed_ = false;
++        const auto fresh = store_ + ".new";
++        std::ofstream output(fresh);
++        output << "levels " << levels_[0] << ' ' << levels_[1] << '\n';
++        output.close();
++        if (!output.good() || std::rename(fresh.c_str(), store_.c_str()) != 0) std::remove(fresh.c_str());
++    }
++    std::string store_;
++    int fd_ = -1, full_ = 0, most_ = 0;
++    unsigned numid_ = 0;
++    std::array<int, 2> levels_{};
++    bool changed_ = false;
++    std::unique_ptr<VolumeKeys> keys_;
++    std::chrono::steady_clock::time_point since_{};
++};
++
+ // Notices devices that come and go. Music must not move to the speaker by itself, so a
+ // thread of its own looks at the headphone socket and pauses MPD without waiting for the
+ // screen: the speaker plays until then.
+@@ -513,15 +671,17 @@
+     // speakerLevel is MPD's volume while the speaker plays, for a chip that overflows when it
+     // adds up left and right, before its own volume. Headphones get the samples unchanged.
+     Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store,
+-          int speakerLevel)
++          int speakerLevel, const std::string& chip, std::string chipStore, int percent)
+         : root_(std::move(root)), mpd_(std::move(mpd)), speakerLevel_(speakerLevel), socket_(root_, pin),
+-          volumes_(std::move(volume), steps, std::move(store), mpd_), volumesKept_(volumes_.available()), thread_(&Watch::run, this) {}
++          volumes_(std::move(volume), steps, std::move(store), mpd_), volumesKept_(volumes_.available()),
++          chip_(root_, chip, std::move(chipStore), percent), thread_(&Watch::run, this) {}
+     ~Watch() {
+         stopping_ = true;
+         thread_.join();
+     }
+     bool usb() const { return usb_ > 0; }
+     bool keepsVolumes() const { return volumesKept_; }
++    bool turnsChip() const { return chip_.available(); }
+     Change poll(bool playing) {
+         // Seen before the thread paused, or the pause would hide that there was music.
+         if (pulled_.exchange(false)) return Change::HeadphonesOut;
+@@ -564,6 +724,7 @@
+                     else tellAgain_ = now + milliseconds(500);
+                 }
+             }
++            if (chip_.available()) chip_.follow(look == 1 || known == 1 ? 1 : 0);
+             // Headphones get their volume at the first contact, the speaker only after the pause.
+             if (usb_ != 1) {
+                 const bool first = known < 0;
+@@ -574,7 +735,7 @@
+                 }
+                 volumes_.follow();
+             }
+-            std::this_thread::sleep_for(milliseconds(look == 1 || look != known ? 5 : volumesKept_ ? 20 : 100));
++            std::this_thread::sleep_for(milliseconds(look == 1 || look != known ? 5 : volumesKept_ || chip_.available() ? 20 : 100));
+         }
+     }
+     bool setLevel(int percent) const {
+@@ -609,6 +770,7 @@
+     Socket socket_;
+     Volumes volumes_;
+     const bool volumesKept_;
++    ChipVolume chip_;
+     std::atomic<int> usb_{-1};
+     std::atomic<bool> stopping_{false}, playing_{false}, pulled_{false}, interrupted_{false};
+     std::chrono::steady_clock::time_point next_{};
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -103,6 +103,7 @@
+         {"ソフトボリューム", "Software volume"},
+         {"システムボリューム", "System volume"},
+         {"読み取り専用", "Read only"},
++        {"音声チップの音量をアプリで調整", "The player turns the sound chip's volume"},
+         {"上配置", "Artwork on top"},
+         {"左配置", "Artwork on the left"},
+         {"自動消灯しない（決定で変更）", "Screen stays on (select to change)"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -433,7 +433,8 @@
+             } else {
+                 label = tr(settings[i]);
+                 const std::array<std::string, 10> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
+-                   s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
++                   s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") :
++                   s.turnsChip ? tr("音声チップの音量をアプリで調整") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
+                    confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る"), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
+                    s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), "SDL2", tr("SELECT + START でも終了")};
+                 note = notes[i];
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -28,7 +28,7 @@
+     Page page = Page::Playing;
+     int focus = 0, category = -1, seekPreview = -1;
+     bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
+-    bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false;
++    bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false, turnsChip = false;
+     bool swapAB = false;
+     int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
+     bool fineVolume = true;  // The player's own volume steps, where the system has its volume file.

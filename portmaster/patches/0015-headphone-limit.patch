@@ -1,0 +1,271 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -40,7 +40,7 @@
+ struct Options {
+     std::string font, socket, capture, exercise, settings, history, pulse, battery, music, favoriteFile, playlistDir;
+     std::string replaygainWorker, replaygainState, initProbe, backlight, soundRoot, volumeFile, usbTool, headphonePin, volumeStore, thumbnailDir;
+-    std::string chipVolume, chipStore, screenTool, playingFile;
++    std::string chipVolume, chipStore, headphoneGain, screenTool, playingFile;
+     std::vector<std::string> art;
+     int idleGraceMs = 0, volumeSteps = 0;
+     int speakerLevel = 0, startVolume = 100;
+@@ -87,6 +87,7 @@
+         else if (key == "--volume-steps") o.volumeSteps = std::atoi(value().c_str());
+         else if (key == "--speaker-level") o.speakerLevel = std::atoi(value().c_str());
+         else if (key == "--chip-volume") o.chipVolume = value();
++        else if (key == "--headphone-gain") o.headphoneGain = value();
+         else if (key == "--chip-store") o.chipStore = value();
+         else if (key == "--start-volume") o.startVolume = std::atoi(value().c_str());
+         else if (key == "--screen-tool") o.screenTool = value();
+@@ -208,6 +209,7 @@
+         screen.canFindUsb = usbTool.available();
+         screen.keepsVolumes = soundWatch.keepsVolumes();
+         screen.turnsChip = soundWatch.turnsChip();
++        screen.boosts = soundWatch.boosts();
+         // The button to play is what one wants first.
+         if (player && opts.exercise.empty()) screen.focus = focus[static_cast<int>(Page::Playing)] = 2;
+         initStep("controller-open", [&] {
+@@ -843,15 +845,19 @@
+             if (row == "swap-ab=1") screen.swapAB = true;
+             if (row == "language=en") englishText = true;
+             if (row.rfind("screen-off=", 0) == 0) screen.screenOff = std::max(0, std::atoi(row.c_str() + 11));
++            if (row.rfind("headphone-boost=", 0) == 0)
++                screen.headphoneBoost = sound::headphoneBoost = std::clamp(std::atoi(row.c_str() + 16), 0, 3);
+             if (row == "fine-volume=0") screen.fineVolume = sound::fineVolume = false;
+         }
+     }
+     void saveChoices() {
+         sound::fineVolume = screen.fineVolume;
++        sound::headphoneBoost = screen.headphoneBoost;
+         const std::string text = std::string("swap-ab=") + (screen.swapAB ? "1" : "0") +
+                                  "\nlanguage=" + (englishText ? "en" : "ja") +
+                                  "\nscreen-off=" + std::to_string(screen.screenOff) +
+-                                 "\nfine-volume=" + (screen.fineVolume ? "1" : "0") + "\n";
++                                 "\nfine-volume=" + (screen.fineVolume ? "1" : "0") + "\n" +
++                                 (screen.headphoneBoost ? "headphone-boost=" + std::to_string(screen.headphoneBoost) + "\n" : "");
+         screen.settingsNotice = opts.settings.empty() || replaceFile(opts.settings + ".ui", text) ? "" : "設定を保存できません";
+     }
+     void clampFocus() {
+@@ -979,6 +985,17 @@
+                 screen.focus = 1;
+                 return true;
+             }
++            // Chosen from a list, so that the sound never gets louder on the way to another level.
++            if (screen.chooseBoost && (a == Action::Confirm || a == Action::Back)) {
++                if (a == Action::Confirm) {
++                    screen.headphoneBoost = screen.focus;
++                    screen.notice.clear();
++                    saveChoices();
++                }
++                screen.chooseBoost = false;
++                screen.focus = 2;
++                return true;
++            }
+             if (!screen.chooseLayout && a == Action::Confirm && screen.focus == 1) {
+                 if (playback.connected && !playback.replayGain.empty()) {
+                     screen.chooseReplayGain = true;
+@@ -1004,6 +1021,11 @@
+                 saveChoices();
+                 return true;
+             }
++            if (a == Action::Confirm && screen.focus == 2 && screen.boosts) {
++                screen.chooseBoost = true;
++                screen.focus = screen.headphoneBoost;
++                return true;
++            }
+             if (a == Action::Confirm && screen.focus == 3) {
+                 screen.chooseLayout = true;
+                 screen.focus = screen.topArt ? 1 : 0;
+@@ -1129,7 +1151,7 @@
+     std::string thumbActive;
+     sound::Watch soundWatch{opts.soundRoot, opts.headphonePin, opts.socket,
+                            opts.volumeFile, opts.volumeSteps, opts.volumeStore, opts.speakerLevel,
+-                           opts.chipVolume, opts.chipStore, opts.startVolume};
++                           opts.chipVolume, opts.chipStore, opts.startVolume, opts.headphoneGain};
+     sound::UsbTool usbTool{opts.usbTool};
+     bool searchingUsb = false, pauseSeen = false;
+     std::string pauseNotice;
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -62,6 +62,8 @@
+ // Where the sound chip has a volume of its own for the player, in units of 1.16 dB, a step is one
+ // or two of them.
+ inline std::atomic<bool> chipSteps{false};
++// Settings: how much louder headphones may get than the firmware has them, in steps of 6 dB.
++inline std::atomic<int> headphoneBoost{0};
+ inline int chipUnits(int level) { return (volumeLevels - level) * 3 / 2; }
+ inline double volumeDecibels(int level) {
+     return chipSteps ? chipUnits(level) * -1.16 : (volumePercent(level) - 100) * 0.6;
+@@ -576,7 +578,10 @@
+     // control is "<card>:<name>:<value at full volume>". That value is near one end of the
+     // range, and which end depends on the kernel; the sound gets quieter towards the other. percent is the system's volume, whose
+     // curve is that of PulseAudio; the first start begins about as loud.
+-    ChipVolume(const std::string& root, const std::string& control, std::string store, int percent)
++    // headphones is "<name>:<value>" of the amplifier's control with the value that the firmware
++    // gives it for headphones; one less is 6 dB more.
++    ChipVolume(const std::string& root, const std::string& control, std::string store, int percent,
++               const std::string& headphones)
+         : store_(std::move(store)) {
+         const auto first = control.find(':'), last = control.rfind(':');
+         if (first == std::string::npos || first == last) return;
+@@ -591,8 +596,15 @@
+             list.pids = ids.data();
+             if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0) list.used = 0;
+         }
+-        for (unsigned i = 0; i < std::min<std::size_t>(list.used, ids.size()); ++i)
+-            if (name == reinterpret_cast<const char*>(ids[i].name)) numid_ = ids[i].numid;
++        const auto colon = headphones.rfind(':');
++        for (unsigned i = 0; i < std::min<std::size_t>(list.used, ids.size()); ++i) {
++            const std::string found = reinterpret_cast<const char*>(ids[i].name);
++            if (found == name) numid_ = ids[i].numid;
++            if (colon != std::string::npos && found == headphones.substr(0, colon)) {
++                amplifier_ = ids[i].numid;
++                standard_ = std::atoi(headphones.c_str() + colon + 1);
++            }
++        }
+         snd_ctl_elem_info info{};
+         info.id.numid = numid_;
+         if (numid_ && ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_INFO, &info) < 0) numid_ = 0;
+@@ -615,12 +627,14 @@
+     }
+     ~ChipVolume() {
+         keep();
++        if (numid_ && amplifier_ && route_ == 1) set(amplifier_, standard_);
+         if (fd_ >= 0) ::close(fd_);
+     }
+     ChipVolume(const ChipVolume&) = delete;
+     ChipVolume& operator=(const ChipVolume&) = delete;
+ 
+     bool available() const { return numid_ != 0; }
++    bool boosts() const { return numid_ && amplifier_; }
+     // route is 0 for the speaker and 1 for headphones.
+     void follow(int route) {
+         const auto now = std::chrono::steady_clock::now();
+@@ -634,16 +648,23 @@
+         // Asked every time: the chip may forget its volume in a suspend.
+         const int units = level <= 0 ? most_ : chipUnits(level);
+         const int want = std::clamp(full_ * 2 < most_ ? full_ + units : full_ - units, 0, most_);
++        set(numid_, want);
++        // The firmware turns the amplifier as well, at some moment after the plug went in. For the
++        // speaker that is left alone.
++        route_ = route;
++        if (amplifier_ && route == 1) set(amplifier_, std::max(0, standard_ - headphoneBoost));
++        if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
++    }
++
++private:
++    void set(unsigned numid, int want) const {
+         snd_ctl_elem_value value{};
+-        value.id.numid = numid_;
++        value.id.numid = numid;
+         if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_READ, &value) >= 0 && value.value.integer.value[0] != want) {
+             value.value.integer.value[0] = want;
+             ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_WRITE, &value);
+         }
+-        if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
+     }
+-
+-private:
+     void keep() {
+         if (!changed_ || store_.empty()) return;
+         changed_ = false;
+@@ -655,7 +676,8 @@
+     }
+     std::string store_;
+     int fd_ = -1, full_ = 0, most_ = 0;
+-    unsigned numid_ = 0;
++    unsigned numid_ = 0, amplifier_ = 0;
++    int standard_ = 0, route_ = -1;
+     std::array<int, 2> levels_{};
+     bool changed_ = false;
+     std::unique_ptr<VolumeKeys> keys_;
+@@ -671,10 +693,11 @@
+     // speakerLevel is MPD's volume while the speaker plays, for a chip that overflows when it
+     // adds up left and right, before its own volume. Headphones get the samples unchanged.
+     Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store,
+-          int speakerLevel, const std::string& chip, std::string chipStore, int percent)
++          int speakerLevel, const std::string& chip, std::string chipStore, int percent,
++          const std::string& amplifier)
+         : root_(std::move(root)), mpd_(std::move(mpd)), speakerLevel_(speakerLevel), socket_(root_, pin),
+           volumes_(std::move(volume), steps, std::move(store), mpd_), volumesKept_(volumes_.available()),
+-          chip_(root_, chip, std::move(chipStore), percent), thread_(&Watch::run, this) {}
++          chip_(root_, chip, std::move(chipStore), percent, amplifier), thread_(&Watch::run, this) {}
+     ~Watch() {
+         stopping_ = true;
+         thread_.join();
+@@ -682,6 +705,7 @@
+     bool usb() const { return usb_ > 0; }
+     bool keepsVolumes() const { return volumesKept_; }
+     bool turnsChip() const { return chip_.available(); }
++    bool boosts() const { return chip_.boosts(); }
+     Change poll(bool playing) {
+         // Seen before the thread paused, or the pause would hide that there was music.
+         if (pulled_.exchange(false)) return Change::HeadphonesOut;
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -103,6 +103,10 @@
+         {"ソフトボリューム", "Software volume"},
+         {"システムボリューム", "System volume"},
+         {"読み取り専用", "Read only"},
++        {"最大音量設定", "Maximum Volume"},
++        {"ヘッドホン ", "Headphones "},
++        {"ヘッドホンだけに効きます。決定すると変わります", "For headphones only. Changes when you confirm"},
++        {"標準", "standard"},
+         {"音声チップの音量をアプリで調整", "The player turns the sound chip's volume"},
+         {"上配置", "Artwork on top"},
+         {"左配置", "Artwork on the left"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -132,7 +132,7 @@
+         return screen.library.catalog && screen.category == All ?
+             static_cast<int>(screen.library.catalog->tracks.size()) : 0;
+     case Page::Queue: return static_cast<int>(playback.queue.size());
+-    case Page::Settings: return screen.chooseReplayGain ? 4 : screen.chooseLayout ? 2 : static_cast<int>(settings.size());
++    case Page::Settings: return screen.chooseReplayGain || screen.chooseBoost ? 4 : screen.chooseLayout ? 2 : static_cast<int>(settings.size());
+     }
+     return 0;
+ }
+@@ -418,8 +418,8 @@
+         header = tr("再生キュー");
+         detail = counted(p.queue.size(), Counted::Songs);
+     } else {
+-        header = s.chooseReplayGain ? "ReplayGain" : s.chooseLayout ? tr("Now Playing の配置") : tr("設定");
+-        detail = tr(s.settingsNotice);
++        header = s.chooseReplayGain ? "ReplayGain" : s.chooseBoost ? tr("最大音量設定") : s.chooseLayout ? tr("Now Playing の配置") : tr("設定");
++        detail = s.chooseBoost ? tr("ヘッドホンだけに効きます。決定すると変わります") : tr(s.settingsNotice);
+     }
+     const int span = small_ ? width_ - 24 : 1476;
+     // Never more rows than rowStart() covers, for which the thumbnails are loaded.
+@@ -451,13 +451,17 @@
+                 const std::array<std::string, 4> modes{"off", "track", "album", "auto"};
+                 label = modes[i];
+                 if (p.replayGain == label) note = tr("MPD 適用中");
++            } else if (s.chooseBoost) {
++                label = i ? "+" + std::to_string(6 * i) + " dB" : tr("標準");
++                if (s.headphoneBoost == i) note = tr("選択済み");
+             } else if (s.chooseLayout) {
+                 label = i == 0 ? tr("左配置") : tr("上配置");
+                 if (s.topArt == (i == 1)) note = tr("選択済み");
+             } else {
+-                label = tr(settings[i]);
++                label = i == 2 && s.boosts ? tr("最大音量設定") : tr(settings[i]);
+                 const std::array<std::string, 10> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
+                    s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") :
++                   s.boosts ? tr("ヘッドホン ") + (s.headphoneBoost ? "+" + std::to_string(6 * s.headphoneBoost) + " dB" : tr("標準")) :
+                    s.turnsChip ? tr("音声チップの音量をアプリで調整") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
+                    confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る"), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
+                    s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), "SDL2", tr("SELECT + START でも終了")};
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -28,9 +28,10 @@
+     Page page = Page::Playing;
+     int focus = 0, category = -1, seekPreview = -1;
+     bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
+-    bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false, turnsChip = false;
++    bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false, turnsChip = false, boosts = false, chooseBoost = false;
+     bool swapAB = false;
+     int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
++    int headphoneBoost = 0;  // Steps of 6 dB above the firmware's level for headphones.
+     bool fineVolume = true;  // The player's own volume steps, where the system has its volume file.
+     std::string query, composition, settingsNotice;
+     bool chooseLayout = false;

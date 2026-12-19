@@ -1,0 +1,24 @@
+Where no entry of allowed_formats matches a song, take the one with its sample rate, or
+with the highest rate that divides it evenly, before the first of the list.
+
+--- a/src/output/plugins/AlsaOutputPlugin.cxx
++++ b/src/output/plugins/AlsaOutputPlugin.cxx
+@@ -694,7 +694,17 @@
+ 		if (needle.MatchMask(i.format))
+ 			return i;
+ 
+-	return haystack.front();
++	/* next best is the same sample rate, then the highest that
++	   divides it evenly */
++	const Alsa::AllowedFormat *best = nullptr;
++	for (const auto &i : haystack)
++		if (i.format.sample_rate > 0 &&
++		    needle.sample_rate % i.format.sample_rate == 0 &&
++		    (best == nullptr ||
++		     i.format.sample_rate > best->format.sample_rate))
++			best = &i;
++
++	return best != nullptr ? *best : haystack.front();
+ }
+ 
+ #ifdef ENABLE_DSD

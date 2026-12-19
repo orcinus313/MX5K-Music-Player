@@ -2,7 +2,7 @@
 
 日本語 | [English](README.en.md)
 
-携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultra（1600×1440）向けに作り、PortMasterのアプリとして、ROCKNIX系のOSとplumOS（GKD Pixel2）で動きます。音楽ファイルを読むだけで、ネットワークは使いません。
+携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultra（1600×1440）向けに作り、PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。音楽ファイルを読むだけで、ネットワークは使いません。
 
 ## できること
 
@@ -29,6 +29,7 @@
 | GKD PIXEL 2（640×480）・plumOS 0.1.5 | 実機で確認済み（USB DACは、OSが対応していないため使えません） |
 | GKD PIXEL 2・iUX ROCKNIX | 表示とボタン、画面の消灯を実機で確認 |
 | GKD PIXEL 2・ZyperOS | 実機で再生、曲ごとのサンプリングレート、音量ボタン、ヘッドホンを抜いたときの一時停止、画面の消灯、終了を確認（再生画面の音量表示は「-」になります） |
+| TrimUI Brick（1024×768）・KNULLI Scarab | 実機で再生、曲ごとのサンプリングレート、ボタン、消灯、スリープからの復帰、ヘッドホンを抜いたときの一時停止、終了を確認 |
 | GKD 350H Ultra | 実機では未確認 |
 
 確認の詳しい記録は [portmaster/README.md](portmaster/README.md#検証の範囲) にあります。

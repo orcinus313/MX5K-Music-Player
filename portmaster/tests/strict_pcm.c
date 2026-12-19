@@ -1,6 +1,7 @@
 /* Test-only ALSA device that plays in real time into a file and, like the sound router
  * of plumOS, takes being polled between a drop and the next prepare for a lost device.
- * With "mixer true" it takes only the rate and sizes of the mixer of ZyperOS. */
+ * With "mixer true" it takes only the rate and sizes of the mixer of ZyperOS, and with
+ * "wide true" also S24_LE. */
 #include <alsa/asoundlib.h>
 #include <alsa/pcm_external.h>
 #include <stdint.h>
@@ -86,13 +87,14 @@ static const snd_pcm_ioplug_callback_t callbacks = {
 };
 
 SND_PCM_PLUGIN_DEFINE_FUNC(strict) {
-    static const unsigned access[] = {SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_ACCESS_MMAP_INTERLEAVED}, format[] = {SND_PCM_FORMAT_S16_LE};
+    static const unsigned access[] = {SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_ACCESS_MMAP_INTERLEAVED}, format[] = {SND_PCM_FORMAT_S16_LE, SND_PCM_FORMAT_S24_LE};
     const struct itimerspec tick = {{0, 10000000}, {0, 10000000}};
     struct strict *s = calloc(1, sizeof *s);
-    int err, mixer = 0;
+    int err, mixer = 0, wide = 0;
     snd_config_t *option;
     (void)root;
     if (snd_config_search(conf, "mixer", &option) >= 0) mixer = snd_config_get_bool(option) > 0;
+    if (snd_config_search(conf, "wide", &option) >= 0) wide = snd_config_get_bool(option) > 0;
     s->file = fopen(getenv("STRICT_PCM_FILE"), "ab");
     s->io.version = SND_PCM_IOPLUG_VERSION;
     s->io.name = "strict";
@@ -103,7 +105,7 @@ SND_PCM_PLUGIN_DEFINE_FUNC(strict) {
     timerfd_settime(s->io.poll_fd, 0, &tick, NULL);
     if ((err = snd_pcm_ioplug_create(&s->io, name, stream, mode)) < 0) return err;
     snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_ACCESS, 2, access);
-    snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_FORMAT, 1, format);
+    snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_FORMAT, wide ? 2 : 1, format);
     snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_CHANNELS, 2, 2);
     snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_RATE, mixer ? 48000 : 8000, mixer ? 48000 : 96000);
     snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, mixer ? 2048 : 256, mixer ? 2048 : 65536);

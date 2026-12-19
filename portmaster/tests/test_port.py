@@ -1183,8 +1183,284 @@ pcm.!default { type plug slave.pcm { type strict mixer true } }
     config.unlink()
 
 
+def knulli():
+    """KNULLI on the TrimUI Brick: a sound server at 48 kHz, whose place the player takes on the
+    chip, buttons named by their place, and a screen that only the system's program turns off."""
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/roms"\nCFW_NAME="knulli"\nCFW_VERSION="scarab"\n')
+    triplet = "aarch64-linux-gnu"
+    system, sound, config, kept = WORK / "knulli", WORK / "knulli.raw", CONF / "config.ini", CONF / "chip-volumes"
+    rates, tools, log = Path(f"{sound}.rates"), system / "tools", system / "calls"
+    chip, volume, sink = system / "chip", system / "volume", system / "sink"
+    dark, saver = system / "var/run/knulli-brightness", system / "var/run/battery-saver"
+    cable, remembered = system / "sys/class/extcon/extcon0/cable.0", Path("/tmp/mx5kmusic-chip-volume")
+    for folder in (WORK / "alsa-lib", tools, saver, system / "boot/boot", system / "dev/snd", cable):
+        folder.mkdir(parents=True)
+    (system / "dev/snd/controlC0").touch()
+    (system / "boot/boot/knulli.board").write_text("trimui-brick\n")
+    (cable / "name").write_text("HEADPHONE\n")
+    (cable / "state").write_text("0\n")
+    chip.write_text("0\n")
+    amplifier = Path(f"{chip}.headphones")
+    amplifier.write_text("0\n")
+    volume.write_text("15\n")
+    speaker = "alsa_output._sys_devices_platform_soc_sndcodec_sound_card0.playback.0.0"
+    sink.write_text(speaker + "\n")
+    for name, body in {
+            "pactl": f'[ "$1" = get-default-sink ] && cat {sink}; [ "$1" = get-sink-volume ] &&'
+                     f' echo "Volume: front-left: 9830 / $(cat {volume})% / -49.43 dB,   front-right: 9830 /  99% / 0 dB"; exit 0',
+            "aplay": f'cat > /dev/null; [ ! -e {system}/busy ]',
+            "amixer": f'case "$*" in "-c 0 cget name=\'digital volume\'") echo "  ; type=INTEGER,access=rw---R--,values=1,min=0,max=63,step=0";'
+                      f' echo "  : values=$(cat {chip})" ;; "-q -c 0 cset name=\'digital volume\' "*) echo "$6" > {chip} ;; *) exit 1 ;; esac',
+            "knulli-audio": f'case "$1" in getSystemVolume) [ -e {system}/silent ] || cat {volume} ;; setSystemVolume) echo "$2" > {volume} ;; esac',
+            "knulli-brightness": f'case "$1" in dispoff) echo 60 > {dark} ;; dispon) rm -f {dark} ;; esac'}.items():
+        (tools / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n{body}\n')
+        (tools / name).chmod(0o755)
+    run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-O1", "-Wall", "-DPIC", "/port/tests/strict_pcm.c", "-o",
+        WORK / "alsa-lib/libasound_module_pcm_strict.so", "-lasound")
+    (WORK / "knulli-asound.conf").write_text("pcm.chip { type plug slave.pcm { type strict wide true } }\n")
+    keys = WORK / "volume-keys"
+    os.mkfifo(keys)
+    os.environ.update(PATH=f"{tools}:{os.environ['PATH']}", GKDMUSIC_KNULLI_ROOT=str(system), GKDMUSIC_CHIP="chip",
+                      GKDMUSIC_SOUND_ROOT=str(system), GKDMUSIC_VOLUME_KEYS=str(keys), TEST_CHIP=str(chip),
+                      GKDMUSIC_BACKLIGHT_ROOT=str(WORK / "nothing"), STRICT_PCM_FILE=str(sound),
+                      ALSA_PLUGIN_DIR=str(WORK / "alsa-lib"), ALSA_CONFIG_PATH=str(WORK / "knulli-asound.conf"))
+    songs = MUSIC / "00 レート"
+    for rate in (44100, 48000, 88200, 96000, 64000):
+        tone(songs / f"{rate}.flac", 400, "-c:a", "flac", "-ar", rate, title=str(rate), album="レート",
+             seconds=200 if rate == 44100 else 20)
+
+    def chip_at(value):
+        wait_for(lambda: chip.read_text() == f"{value}\n", f"chip volume {value}, is {chip.read_text()}", 5)
+
+    def key(*events):
+        fifo = os.open(keys, os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fifo, b"".join(struct.pack("<qqHHi", 0, 0, 1, code, value) for code, value in events))
+        os.close(fifo)
+        time.sleep(0.2)
+
+    up, down, menu = 115, 114, 0x13c
+
+    # 15% of the system is -49.4 dB, nearest to the player's first step of 43 times 1.16 dB.
+    process = launch()
+    chip_at(43)
+    assert remembered.read_text() == "0\n"
+    # The button with A on it is SDL's "b" here. Library > All tracks > first row.
+    press("rightshoulder", "dpdown", "b")
+    screenshot("30-knulli-tracks")
+    press("b")
+    wait_for(lambda: status()["state"] == "play", "playback with the A button", 10)
+    press("y")
+    wait_for(lambda: status()["state"] == "stop", "stop with the X button", 5)
+    passed("knulli: buttons as they are printed")
+
+    for rate, expected in ((44100, 44100), (48000, 48000), (88200, 44100), (96000, 96000), (64000, 32000)):
+        mpd("clear")
+        rates.unlink(missing_ok=True)
+        size = sound.stat().st_size
+        mpd(f'add "{songs.name}/{rate}.flac"')
+        mpd("play")
+        wait_for(lambda: sound.stat().st_size > size + 200000, "sound", 15)
+        assert "error" not in status() and set(rates.read_text().split()) == {str(expected)}, (rate, rates.read_text())
+    passed("knulli: sample rates that the chip has")
+
+    mpd("clear")
+    mpd(f'add "{songs.name}/44100.flac"')
+    mpd("play")
+    time.sleep(1.5)
+    size = sound.stat().st_size // 4 * 4 + 4
+    wait_for(lambda: sound.stat().st_size > size + 8000, "sound to compare", 10)
+    block = sound.read_bytes()[size:size + 8000]
+    decoded = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", songs / "44100.flac", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+    assert any(block) and block in decoded
+    passed("knulli: the samples reach the chip unchanged")
+
+    # The chip reads 24 bits from the upper three bytes of the four.
+    wide = songs / "24.flac"
+    for rate in (48000, 96000):
+        mpd("clear")
+        tone(wide, 400, "-af", "aformat=dbl,volume=0.7", "-c:a", "flac", "-sample_fmt", "s32", "-ar", rate, title="24",
+             album="レート", seconds=20)
+        wait_for(lambda: f"{songs.name}/24.flac" in files() and "updating_db" not in status(), "24-bit song", 20)
+        rates.unlink(missing_ok=True)
+        mpd(f'add "{songs.name}/24.flac"')
+        mpd("play")
+        wait_for(lambda: rates.exists() and status().get("audio") == f"{rate}:24:2", "24 bits", 10)
+        time.sleep(1.5)
+        size = sound.stat().st_size
+        wait_for(lambda: sound.stat().st_size > size + 16000, "sound to compare", 10)
+        decoded = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", wide, "-f", "s32le", "-"],
+                                 capture_output=True, check=True).stdout
+        data = sound.read_bytes()  # What came before may not end on a whole frame of eight bytes.
+        assert any(decoded[1::4]) and any(data[size:size + 16000]), rate
+        assert any(data[size + i:size + i + 8000] in decoded for i in range(8)), rate
+        mpd("clear")
+        wide.unlink()
+        wait_for(lambda: f"{songs.name}/24.flac" not in files(), "24-bit song removed", 20)
+    mpd(f'add "{songs.name}/44100.flac"')
+    mpd("play")
+    passed("knulli: 24 bits where the chip reads them")
+
+    key((up, 1), (up, 0))
+    chip_at(42)
+    key((menu, 1), (up, 1), (up, 0), (menu, 0))  # The brightness.
+    time.sleep(0.3)
+    chip_at(42)
+    key((down, 1), (down, 0))
+    key((down, 1), (down, 0))
+    chip_at(63)
+    for _ in range(10):
+        key((up, 1), (up, 0))
+    chip_at(30)
+    chip.write_text("0\n")  # As after a suspend.
+    chip_at(30)
+    (cable / "state").write_text("1\n")
+    chip_at(43)
+    time.sleep(1)  # A plug counts as in after 300 ms.
+    assert status()["state"] == "play"
+    (cable / "state").write_text("0\n")
+    wait_for(lambda: status()["state"] == "pause", "pause when the headphones are pulled", 5)
+    chip_at(30)
+    wait_for(lambda: kept.exists() and kept.read_text() == "levels 10 1\n", "stored volumes", 5)
+    passed("knulli: volume of the chip")
+
+    idle = saver / "mx5kmusic.pause"
+    wait_for(lambda: not idle.exists(), "the system may save power while paused", 5)
+    press("start")
+    wait_for(idle.exists, "the system must not mute the music", 5)
+    passed("knulli: power saving waits for the music")
+
+    pad("+back")
+    wait_for(dark.exists, "screen off", 5)
+    pad("-back")
+    assert status()["state"] == "play"
+    press("start")
+    wait_for(lambda: not dark.exists(), "screen on", 5)
+    assert status()["state"] == "play"
+    passed("knulli: SELECT held turns the screen off")
+
+    # Along the position left and right go on while held; among the buttons they do not.
+    press("leftshoulder")
+    mpd("seekcur 0")
+    press("dpup")
+    pad("+dpright")
+    time.sleep(1.5)
+    pad("-dpright")
+    screenshot("31-knulli-held-right")
+    press("b")
+    wait_for(lambda: float(status()["elapsed"]) > 45, "held right on the position", 5)
+    reached = float(status()["elapsed"])
+    pad("+dpleft")
+    time.sleep(0.5)
+    pad("-dpleft")
+    press("b")
+    wait_for(lambda: float(status()["elapsed"]) < reached - 15, "held left on the position", 5)
+    press("dpdown")  # The play button; next and what follows it are to the right.
+    pad("+dpright")
+    time.sleep(1)
+    pad("-dpright")
+    screenshot("32-knulli-one-right")
+    press("dpleft", "b")
+    wait_for(lambda: status()["state"] == "pause", "one step only among the buttons", 5)
+    passed("knulli: holding left or right moves the position")
+
+    # Settings, volume row: how loud headphones may get. KNULLI turns the amplifier too.
+    def amplifier_at(value):
+        wait_for(lambda: amplifier.read_text() == f"{value}\n", f"amplifier {value}, is {amplifier.read_text()}", 5)
+
+    amplifier.write_text("0\n")
+    time.sleep(0.5)
+    assert amplifier.read_text() == "0\n", "the speaker is KNULLI's"
+    (cable / "state").write_text("1\n")
+    amplifier_at(3)
+    press("leftshoulder", *["dpup"] * 10, "dpdown", "dpdown", "b", "dpdown", "b")
+    amplifier_at(2)
+    # Moving through the list changes nothing, and neither does leaving it.
+    press("b", "dpdown", "dpdown")
+    screenshot("33-knulli-headphone-limit")
+    time.sleep(0.5)
+    assert amplifier.read_text() == "2\n", amplifier.read_text()
+    press("a")
+    time.sleep(0.5)
+    assert amplifier.read_text() == "2\n", amplifier.read_text()
+    screenshot("34-knulli-settings")
+    press("b", "dpdown", "b")
+    amplifier_at(1)
+    amplifier.write_text("3\n")
+    amplifier_at(1)
+    (cable / "state").write_text("0\n")
+    time.sleep(1)
+    amplifier.write_text("0\n")
+    time.sleep(0.5)
+    assert amplifier.read_text() == "0\n", "the speaker is KNULLI's"
+    (cable / "state").write_text("1\n")
+    amplifier_at(1)
+    press("b", "dpdown", "b")
+    amplifier_at(0)
+    press("b", "dpup", "dpup", "dpup", "b")
+    amplifier_at(3)
+    press("b", "dpdown", "b")
+    amplifier_at(2)
+    assert "headphone-boost=1\n" in (CONF / "layout.ui").read_text()
+    passed("knulli: headphone limit from Settings")
+
+    press("start")
+    pad("+back", "+start")
+    assert_clean_knulli(process, "knulli-exit", remembered)
+    assert amplifier.read_text() == "3\n"
+    process = launch()
+    amplifier_at(2)
+    pad("+back", "+start")
+    assert_clean_knulli(process, "knulli-headphone-limit-kept", remembered)
+    (cable / "state").write_text("0\n")
+    assert chip.read_text() == "0\n" and volume.read_text() == "15\n" and not idle.exists()
+
+    # A control that counts the other way; a player that dies leaves nothing dark or quiet.
+    chip.write_text("63\n")
+    volume.write_text("100\n")
+    (system / "silent").touch()  # KNULLI's program for the volume may fail.
+    process = launch()
+    assert "system volume 100" in (PORT / "log.txt").read_text()
+    volume.write_text("35\n")
+    chip_at(33)
+    pad("+back")
+    wait_for(dark.exists, "screen off", 5)
+    os.kill(processes()["gkd-dap-ui.real"], signal.SIGKILL)
+    assert_clean_knulli(process, "knulli-player-killed", remembered)
+    assert not dark.exists() and chip.read_text() == "63\n" and volume.read_text() == "100\n"
+    chip.write_text("0\n")
+
+    # Everything else stays with the sound server, and the Xbox layout is left as it is.
+    (system / "var/run/ports_xbox_layout.flag").touch()
+
+    def server(label):
+        process = launch()
+        press("rightshoulder", "dpdown", "a", "a")
+        wait_for(lambda: status()["state"] == "play" and level() > 500, label, 15)
+        pad("+back", "+start")
+        assert_clean_knulli(process, label, remembered)
+        assert "Sound: PulseAudio" in (PORT / "log.txt").read_text() and chip.read_text() == "0\n"
+
+    sink.write_text("bluez_output.00_11_22_33_44_55.1\n")
+    server("knulli-bluetooth")
+    sink.write_text(speaker + "\n")
+    (system / "busy").touch()
+    server("knulli-chip-busy")
+    (system / "busy").unlink()
+    config.write_text("SOUND_DEVICE=default\n")
+    server("knulli-chosen-device")
+    shutil.rmtree(songs)
+
+
+def assert_clean_knulli(process, label, remembered):
+    """The launcher may have to wait for the system's programs; then nothing is left."""
+    process.wait(timeout=30)
+    assert not remembered.exists(), label
+    assert_clean(process, label)
+
+
 # Each part starts from a new installation and can run by itself.
-PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos}
+PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos, "knulli": knulli}
 
 if __name__ == "__main__":
     main()

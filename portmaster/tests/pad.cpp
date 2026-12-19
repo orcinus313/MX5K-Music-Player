@@ -1,10 +1,56 @@
-// Test-only preload: turns "+name" and "-name" lines from a FIFO into gamepad events.
+// Test-only preload: turns "+name" and "-name" lines from a FIFO into gamepad events, and
+// the file TEST_CHIP into the mixer control "digital volume" of the sound chip, with
+// "Headphone Volume" in a second file beside it.
 #include <SDL.h>
 
+#include <algorithm>
+#include <cstdarg>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/types.h>
 #include <thread>
+#include <unistd.h>
+
+#include <sound/asound.h>
+
+extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
+    va_list list;
+    va_start(list, request);
+    void* data = va_arg(list, void*);
+    va_end(list);
+    const char* chip = std::getenv("TEST_CHIP");
+    char path[4096] = {};
+    if (chip && _IOC_TYPE(request) == 'U' &&
+        readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), path, sizeof path - 1) > 0 && std::strstr(path, "/controlC0")) {
+        if (request == SNDRV_CTL_IOCTL_ELEM_LIST) {
+            auto* all = static_cast<snd_ctl_elem_list*>(data);
+            const char* names[] = {"DAC Swap", "digital volume", "Headphone Volume"};
+            all->count = 3;
+            all->used = std::min(all->space, 3u);
+            for (unsigned i = 0; i < all->used; ++i) {
+                all->pids[i].numid = 3 + i;
+                std::strcpy(reinterpret_cast<char*>(all->pids[i].name), names[i]);
+            }
+            return 0;
+        }
+        if (request == SNDRV_CTL_IOCTL_ELEM_INFO) {
+            static_cast<snd_ctl_elem_info*>(data)->value.integer.max = 63;
+            return 0;
+        }
+        auto* value = static_cast<snd_ctl_elem_value*>(data);
+        if (value->id.numid != 4 && value->id.numid != 5) return -1;
+        const std::string file = value->id.numid == 4 ? chip : std::string(chip) + ".headphones";
+        if (request == SNDRV_CTL_IOCTL_ELEM_READ) std::ifstream(file) >> value->value.integer.value[0];
+        else std::ofstream(file) << value->value.integer.value[0] << '\n';
+        return 0;
+    }
+    return static_cast<int>(syscall(SYS_ioctl, fd, request, data));
+}
 
 namespace {
 struct Pad {

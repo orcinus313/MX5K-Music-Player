@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS (GKD Pixel2). It only reads your music files and does not use the network.
+A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). It only reads your music files and does not use the network.
 
 ## Features
 
@@ -29,6 +29,7 @@ Installing and the controls are described in the user manual.
 | GKD PIXEL 2 (640×480), plumOS 0.1.5 | Tested on the device (USB DACs cannot be used: the system does not support them) |
 | GKD PIXEL 2, iUX ROCKNIX | Screen, buttons and screen-off tested on the device |
 | GKD PIXEL 2, ZyperOS | Playback, each song's own sample rate, volume buttons, pausing when headphones are unplugged, screen-off and quitting tested on the device (Now Playing shows "-" for the volume) |
+| TrimUI Brick (1024×768), KNULLI Scarab | Playback, each song's own sample rate, buttons, screen-off, waking from sleep, pausing when headphones are unplugged and quitting tested on the device |
 | GKD 350H Ultra | Not yet tested on the device |
 
 The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).

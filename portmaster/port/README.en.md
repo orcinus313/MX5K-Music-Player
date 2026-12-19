@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
+A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
 
 ## Installing
 
@@ -22,8 +22,8 @@ Buttons are named as printed on the device.
 
 | Button | Action |
 |---|---|
-| D-pad | Select. In lists, hold up or down to keep moving. On Now Playing, up and down move between the position bar and the row of buttons, and left and right choose a button (on the position bar they move 5 seconds; confirm to jump there) |
-| B / A | Confirm / Back (A / B on plumOS for the GKD Pixel2; follow the hints at the bottom of the screen) |
+| D-pad | Select. In lists, hold up or down to keep moving. On Now Playing, up and down move between the position bar and the row of buttons, and left and right choose a button (on the position bar they move 5 seconds, and go on while held; confirm to jump there) |
+| B / A | Confirm / Back (A / B on plumOS for the GKD Pixel2 and on KNULLI for the TrimUI Brick; follow the hints at the bottom of the screen) |
 | L / R | Switch screens |
 | L2 | Previous song within the first 3 seconds of a song, otherwise back to the start of the song (works on every screen) |
 | R2 | Next song (works on every screen) |
@@ -61,6 +61,14 @@ The speaker and headphones each keep their own volume, with either method. Set e
 On ZyperOS (GKD Pixel2), songs are played at their own sample rate (8, 16, 32, 44.1, 48 or 96 kHz; others are converted to a near one). The player uses the sound chip directly, so ZyperOS's equalizer and volume boost have no effect, and other programs (such as the sounds of the MENU button's menu) are silent while the player is open. To use them, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`; the sound then goes through ZyperOS's 48 kHz mixer.
 
 On ZyperOS (GKD Pixel2), the built-in speaker gets the sound 6 dB lower. The sound chip overflows when it adds up left and right for the speaker, which distorts loud songs even at a low volume. Turn the volume up if it is too quiet. The sound for headphones is not changed.
+
+On KNULLI (TrimUI Brick), songs are played at their own sample rate (8, 11.025, 12, 16, 22.05, 24, 32, 44.1, 48, 96 or 192 kHz; 88.2 and 176.4 kHz are converted to 44.1 kHz). The player uses the sound chip directly, and the volume buttons set the chip's volume in 30 steps (1.2 to 2.3 dB each, down to about -50 dB). The speaker and headphones each keep their own volume. KNULLI's own volume (in percent) is not used, and goes back to what it was when you quit. If KNULLI shows its volume when you press a volume button, that is not the player's volume; Now Playing shows the player's, such as "-22.0 dB".
+
+KNULLI lowers the output by 18 dB when headphones are plugged in. If full volume is too quiet, open "Maximum Volume" (最大音量設定) in Settings and choose standard, +6 dB, +12 dB or +18 dB. It changes when you press confirm; Back leaves it as it was. **The sound gets louder as soon as you confirm**, so turn the volume down first and go up one step at a time. Background hiss may get louder too. The speaker is not affected. Quitting sets the standard level again, and the next start uses the limit you chose.
+
+Other programs are silent while the player is open. To listen with Bluetooth headphones, connect them before you start the player; the sound then goes through KNULLI's 48 kHz mixer, with KNULLI's volume. To use the mixer always, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`.
+
+KNULLI's power saving (dimming, muting and sleeping after a time without buttons) waits while music plays. The screen turns off after the time chosen under "Power". While paused or stopped, KNULLI's settings apply. The device may not go to sleep by itself after the music has ended, so press the power button when you are done.
 
 ## Language
 
