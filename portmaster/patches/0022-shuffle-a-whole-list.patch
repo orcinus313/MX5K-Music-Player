@@ -1,0 +1,105 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -442,7 +442,7 @@
+ private:
+     enum class Choice {
+         Cancel, Send, Play, Append, Next, AddToList, AddAlbum, AddAlbumToList, Favorite,
+-        Remove, Up, Down, Clear, Save, Create, Rename, PickList, ReplayTrack, ReplayGroup, PlayArtist, PlayWhole, NewSearch
++        Remove, Up, Down, Clear, Save, Create, Rename, PickList, ReplayTrack, ReplayGroup, PlayArtist, PlayWhole, NewSearch, ShuffleList
+     };
+     std::vector<Choice> choices;
+     std::vector<std::string> menuUris, menuAlbum;
+@@ -627,6 +627,8 @@
+             menuUris = {track->uri};
+             menuTrackId = track->trackId;
+             option(Choice::Play, tr("曲を再生"));
++            if (screen.category == All) option(Choice::ShuffleList, tr("全曲をシャッフル再生"));
++            if (screen.category == Favorites) option(Choice::ShuffleList, tr("お気に入りをシャッフル再生"));
+             if (screen.category == Search) {
+                 menuWhole.clear();
+                 const auto chosen = screen.matches[screen.focus];
+@@ -673,6 +675,21 @@
+         } else cmd.uris = {uri};
+         request(std::move(cmd));
+     }
++    // The whole list of all songs or of the favorites becomes the queue, beginning with this song.
++    void shuffleList(const std::string& uri) {
++        Command cmd{Operation::PlayAlbum, -1};
++        cmd.shuffle = true;
++        const int count = itemCount(screen, playback);
++        for (int row = 0; row < count; ++row) {
++            const auto* track = libraryTrack(screen, row);
++            if (!track) continue;
++            if (cmd.value < 0 && track->uri == uri) cmd.value = static_cast<int>(cmd.uris.size());
++            cmd.uris.push_back(track->uri);
++        }
++        const bool sent = player && playback.connected;
++        request(std::move(cmd));
++        if (sent) showPlaying();
++    }
+     void choose(Choice choice, std::string selected) {
+         closeOverlay();
+         Command cmd{Operation::Stop};
+@@ -686,6 +703,7 @@
+             return;
+         case Choice::Cancel: return;
+         case Choice::NewSearch: openSearch(); return;
++        case Choice::ShuffleList: shuffleList(cmd.uri); return;
+         case Choice::PlayArtist: case Choice::PlayWhole:
+             cmd.operation = Operation::PlayAlbum;
+             cmd.value = 0;
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -160,16 +160,25 @@
+         // The old queue goes only after every song of the album has been accepted.
+         const auto old = static_cast<unsigned>(queue.size());
+         // Many at a time, for a genre may have thousands.
+-        for (std::size_t from = 0; from < cmd.uris.size(); from += 500) {
+-            bool good = mpd_command_list_begin(c, false);
+-            for (auto i = from; good && i < std::min(from + 500, cmd.uris.size()); ++i)
+-                good = mpd_send_add(c, cmd.uris[i].c_str());
+-            if (good && mpd_command_list_end(c) && mpd_response_finish(c)) continue;
++        const auto load = [&] {
++            for (std::size_t from = 0; from < cmd.uris.size(); from += 500) {
++                bool good = mpd_command_list_begin(c, false);
++                for (auto i = from; good && i < std::min(from + 500, cmd.uris.size()); ++i)
++                    good = mpd_send_add(c, cmd.uris[i].c_str());
++                if (!good || !mpd_command_list_end(c) || !mpd_response_finish(c)) return false;
++            }
++            return true;
++        };
++        if (!load()) {
+             if (mpd_connection_clear_error(c)) mpd_run_delete_range(c, old, UINT_MAX);
+             return false;
+         }
+-        if (!mpd_run_stop(c) || (old && !mpd_run_delete_range(c, 0, old))) return false;
++        if (!mpd_run_stop(c)) return false;
++        // MPD moves all the songs behind for each one it deletes, which takes seconds for thousands.
++        // Adding the accepted songs again to an empty queue is quick.
++        if (old > 1000 ? !mpd_run_clear(c) || !load() : old && !mpd_run_delete_range(c, 0, old)) return false;
+     } else if (!mpd_run_stop(c)) return false;
++    if (cmd.shuffle && !mpd_run_random(c, true)) return false;
+     // Starting from a stop puts the chosen song first in the shuffle order too.
+     return mpd_run_play_pos(c, static_cast<unsigned>(cmd.value));
+ }
+--- a/src/player.hpp
++++ b/src/player.hpp
+@@ -18,6 +18,7 @@
+     std::vector<std::string> uris = {};
+     unsigned version = 0;
+     int delta = 0;
++    bool shuffle = false;  // PlayAlbum: turn shuffle on as well.
+ };
+ 
+ class Player {
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -162,6 +162,8 @@
+         {"ジャンル全曲をキュー末尾に追加", "Add Genre to End of Queue"},
+         {"ジャンル全曲をプレイリストに追加", "Add Genre to Playlist"},
+         {"アーティストの全曲を再生", "Play All Songs of This Artist"},
++        {"全曲をシャッフル再生", "Shuffle All Songs"},
++        {"お気に入りをシャッフル再生", "Shuffle Favorites"},
+         {"この曲を含むアルバムを再生", "Play the Album with This Song"},
+         {"検索する文字を変更", "Change the Search"},
+         {"検索する文字", "Search for"},

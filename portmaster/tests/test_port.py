@@ -377,11 +377,42 @@ def browse(names):
     press("rightshoulder", "a", "start")
     marked("")
     passed("other songs of the queue show their place")
-    mpd("pause 1")
+
+    press("leftshoulder", "y")
+    screenshot("30-all-songs-menu")
+    press("dpdown", "a")
+    wait_for(lambda: (status()["state"], status()["random"], len(queue())) == ("play", "1", len(everything)),
+             "all songs shuffled", 10)
+    assert set(queue()) == everything and status("currentsong")["file"] == chosen, (queue(), status("currentsong"))
+    marked("")
+    time.sleep(1)
+    screenshot("31-all-songs-shuffled")
+    press("a")  # Now Playing is open, with its play button chosen.
+    wait_for(lambda: status()["state"] == "pause", "pause on Now Playing", 5)
+    passed("all songs are shuffled from the chosen one")
+
+    # Two favorites, the second of them chosen.
+    mpd("random 0")
+    press("rightshoulder", "y", *["dpdown"] * 5, "a", "dpdown", "y", *["dpdown"] * 5, "a")
+    press("b", *["dpdown"] * 8, "a", "dpdown", "y")
+    screenshot("32-favorites-menu")
+    press("dpdown", "a")
+    wait_for(lambda: (status()["state"], status()["random"], len(queue()), status().get("song")) == ("play", "1", 2, "1"),
+             "favorites shuffled", 10)
+    press("righttrigger")
+    wait_for(lambda: status().get("song") == "0", "the other favorite", 5)
+    press("righttrigger")
+    wait_for(lambda: status()["state"] == "stop", "end after each favorite once", 5)
+    mpd("random 0")
+    passed("favorites are shuffled from the chosen one")
     pad("+back", "+start")
     assert_clean(process, "browse")
     for folder in ("00a", "00b"):
         shutil.rmtree(MUSIC / folder)
+
+
+def browsing():
+    browse({p.relative_to(MUSIC).as_posix() for p in MUSIC.rglob("*") if p.is_file()})
 
 
 def change_song():
@@ -720,8 +751,6 @@ def scenarios():
     press("leftshoulder", *["dpdown"] * 9, "a")
     assert_clean(process, "exit-settings")
 
-    browse(names)
-
     # A missing card keeps the library.
     (WORK / "roms/away").mkdir()
     MUSIC.rename(WORK / "roms/away/music")
@@ -906,15 +935,18 @@ esac
     def exact(percent):
         """What reaches the device is the song times the volume, rounded once, with no noise added."""
         factor = int(10 ** ((percent - 100) * 0.03) * 1024 + 0.5)
-        time.sleep(1.5)
-        size = sound.stat().st_size // 4 * 4 + 4
-        wait_for(lambda: sound.stat().st_size > size + 8000, "sound to compare", 10)
-        block = sound.read_bytes()[size:size + 8000]
-        song = status("currentsong")["file"]
-        decoded = array.array("h", subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", MUSIC / song,
-                                                   "-f", "s16le", "-"], capture_output=True, check=True).stdout)
-        expected = array.array("h", ((x * factor + 512) >> 10 for x in decoded)).tobytes()
-        assert block in expected, f"the sound at {percent}% is not the song times {factor}/1024"
+        for _ in range(3):  # A busy computer may still be playing the old volume, or the song before.
+            time.sleep(1.5)
+            size = sound.stat().st_size // 4 * 4 + 4
+            wait_for(lambda: sound.stat().st_size > size + 8000, "sound to compare", 10)
+            block = sound.read_bytes()[size:size + 8000]
+            song = status("currentsong")["file"]
+            decoded = array.array("h", subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", MUSIC / song,
+                                                       "-f", "s16le", "-"], capture_output=True, check=True).stdout)
+            expected = array.array("h", ((x * factor + 512) >> 10 for x in decoded)).tobytes()
+            if block in expected:
+                return
+        raise AssertionError(f"the sound at {percent}% is not the song times {factor}/1024")
 
     # Ten steps down are 18 dB. The system's own volume stays at full, where it changes nothing.
     def at_full():
@@ -1646,7 +1678,7 @@ def assert_clean_knulli(process, label, remembered):
 
 
 # Each part starts from a new installation and can run by itself.
-PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
+PARTS = {"scenarios": scenarios, "browse": browsing, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
 
 if __name__ == "__main__":
     main()

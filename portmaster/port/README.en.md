@@ -42,7 +42,11 @@ When no button is pressed for a while, the screen turns off by itself. Each pres
 
 While the screen is off, any button in the table above turns it back on. That press only wakes the screen and does nothing else. The volume buttons work with the screen off. If the device cannot switch its backlight, this feature is not shown.
 
-When you choose a song in an album, the player plays from that song to the end of the album and stops. Press START after it stops to play again from the first track. With repeat on, it goes back to the first track without stopping. The queue is replaced by all the songs of that album. Songs chosen under "Folders" and "Genres" behave the same way. A song chosen under "Search" or "Favorites" replaces the queue and is played on its own. A song chosen under "All Songs" is added to the end of the queue and played, unless it is already there; after it, the queue goes on. To keep the queue and add a song to it, press Y and choose "Add to End of Queue" or "Play Next".
+When you choose a song in an album, the player plays from that song to the end of the album and stops. Press START after it stops to play again from the first track. With repeat on, it goes back to the first track without stopping. The queue is replaced by all the songs of that album. Songs chosen under "Folders" and "Genres" behave the same way. A song chosen under "Search" or "Favorites" replaces the queue and is played on its own. A song chosen under "All Songs" is added to the end of the queue and played, unless it is already there; after it, the queue goes on.
+
+Under "All Songs" or "Favorites", press Y on a song and choose "Shuffle All Songs" or "Shuffle Favorites": every song of the list replaces the queue, shuffle is turned on, and playback starts with the chosen song. Shuffle stays on, so turn it off on Now Playing before you listen to an album in its order.
+
+To keep the queue and add a song to it, press Y and choose "Add to End of Queue" or "Play Next".
 
 Songs in a folder are sorted by track number. A folder with songs that have no number, or share a number, is sorted by file name. Songs in a genre are grouped by album.
 

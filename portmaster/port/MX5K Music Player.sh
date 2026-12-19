@@ -423,6 +423,8 @@ bind_to_address "$RUNDIR/mpd.sock"
 filesystem_charset "UTF-8"
 restore_paused "yes"
 auto_update "$AUTO_UPDATE"
+max_playlist_length "100000"
+max_output_buffer_size "65536"
 replaygain "off"
 audio_output {
   $OUTPUT
