@@ -28,6 +28,7 @@ Installing and the controls are described in the user manual.
 |---|---|
 | GKD PIXEL 2 (640×480), plumOS 0.1.5 | Tested on the device (USB DACs cannot be used: the system does not support them) |
 | GKD PIXEL 2, iUX ROCKNIX | Screen, buttons and screen-off tested on the device |
+| GKD PIXEL 2, ZyperOS | Playback, each song's own sample rate, volume buttons, pausing when headphones are unplugged, screen-off and quitting tested on the device (Now Playing shows "-" for the volume) |
 | GKD 350H Ultra | Not yet tested on the device |
 
 The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).

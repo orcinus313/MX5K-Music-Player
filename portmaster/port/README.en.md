@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS (GKD Pixel2), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
+A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
 
 ## Installing
 
@@ -12,7 +12,7 @@ If you used the earlier version, called GKD Music Player, install the new one an
 
 Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them.
 
-On plumOS (GKD Pixel2), the music folder is `Music` at the top of the card (`PLUMOS_USER`). If `Music` is empty and `roms/music` holds songs, that folder is used instead. To install by hand, use `roms/ports` as well.
+On plumOS and ZyperOS (GKD Pixel2), the music folder is `Music` at the top of the card. If `Music` holds no songs and `roms/music` (`Roms/music` on ZyperOS) does, that folder is used instead. If both hold songs, only `Music` is used. To install by hand, use `roms/ports` (`Roms/Ports` on ZyperOS).
 
 Formats: FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF.
 
@@ -57,6 +57,8 @@ On plumOS, the device's volume buttons set the player's own volume in 30 steps (
 Press confirm on "Volume" (音量設定) in Settings to switch between "Software volume" and "System volume". When you switch from System volume back to Software volume, the sound is muted for about a second so that nothing plays loud. With System volume the player leaves the sound alone, and the volume buttons change the device's own volume in 20 steps. Use it to compare the two, or if you prefer the device's volume.
 
 The speaker and headphones each keep their own volume, with either method. Set each with the volume buttons while it is in use, and the volume follows when you plug or unplug headphones. When you quit, the device's volume goes back to what it was before the player started.
+
+On ZyperOS (GKD Pixel2), songs are played at their own sample rate (8, 16, 32, 44.1, 48 or 96 kHz; others are converted to a near one). The player uses the sound chip directly, so ZyperOS's equalizer and volume boost have no effect, and other programs (such as the sounds of the MENU button's menu) are silent while the player is open. To use them, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`; the sound then goes through ZyperOS's 48 kHz mixer.
 
 ## Language
 

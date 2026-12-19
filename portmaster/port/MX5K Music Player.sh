@@ -34,26 +34,45 @@ mkdir -p "$CONFDIR/playlists"
 echo "System: ${CFW_NAME:-unknown} ${CFW_VERSION:-}"
 chmod +x "$GAMEDIR/bin/mpd" "$GAMEDIR/bin/gkd-dap-ui" 2>/dev/null
 
-### Music folder: conf/config.ini may name another one. plumOS gives ports a directory
-### that holds nothing but them, and keeps music in a folder at the top of the card.
+### Music folder: conf/config.ini may name another one. plumOS and ZyperOS keep music in
+### a folder at the top of the card; the one beside the ports is used where only it has songs.
+# The firmware or a computer may have put empty folders and other files there.
+has_songs() {
+  [ -n "$(find "$1/" -type f ! -name '._*' \( -iname '*.flac' -o -iname '*.mp3' -o -iname '*.m4a' \
+    -o -iname '*.aac' -o -iname '*.ogg' -o -iname '*.opus' -o -iname '*.wav' -o -iname '*.aif' \
+    -o -iname '*.aiff' \) 2>/dev/null | head -n 1)" ]
+}
 MUSIC_DIR="/$directory/music"
-if [ "$CFW_NAME" = "plumOS" ]; then
+CARD=""
+case "$CFW_NAME" in
+  plumOS) CARD="${PLUMOS_SDCARD_ROOT:-/mnt/plumos-user}" ;;
+  ZyperOS) CARD="${GKDMUSIC_CARD:-/mnt/SDCARD}" ;;
+esac
+if [ -n "$CARD" ]; then
+  # plumOS gives ports a directory that holds nothing but them.
   roms=$(dirname "$(readlink -f "/$directory/ports")")
-  MUSIC_DIR="${PLUMOS_SDCARD_ROOT:-/mnt/plumos-user}/Music"
-  if [ -n "$(ls -A "$roms/music" 2>/dev/null)" ] && [ -z "$(ls -A "$MUSIC_DIR" 2>/dev/null)" ]; then
+  MUSIC_DIR="$CARD/Music"
+  if ! has_songs "$MUSIC_DIR" && has_songs "$roms/music"; then
     MUSIC_DIR="$roms/music"
   fi
 fi
-if [ -f "$CONFDIR/config.ini" ]; then
-  custom=$(sed -n 's/^[[:space:]]*MUSIC_DIR[[:space:]]*=[[:space:]]*//p' "$CONFDIR/config.ini" | tr -d '\r' | tail -n 1)
-  custom="${custom%"${custom##*[![:space:]]}"}"
-  case "$custom" in
-    "") ;;
-    *[\"\\]*) echo "MUSIC_DIR contains a quote or backslash and was ignored: $custom" ;;
-    /*) MUSIC_DIR="$custom" ;;
-    *) echo "MUSIC_DIR must be an absolute path and was ignored: $custom" ;;
+# The value of a line "name = value", without the marks that Windows editors leave.
+setting() {
+  local value
+  [ -f "$CONFDIR/config.ini" ] || return 0
+  value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONFDIR/config.ini" | tr -d '\r' | tail -n 1)
+  value="${value%"${value##*[![:space:]]}"}"
+  case "$value" in
+    *[\"\\]*) echo "$1 contains a quote or backslash and was ignored: $value" >&2 ;;
+    *) echo "$value" ;;
   esac
-fi
+}
+custom=$(setting MUSIC_DIR)
+case "$custom" in
+  "") ;;
+  /*) MUSIC_DIR="$custom" ;;
+  *) echo "MUSIC_DIR must be an absolute path and was ignored: $custom" ;;
+esac
 # A missing folder (card not inserted) must not empty the saved library.
 AUTO_UPDATE="no"
 UPDATE=()
@@ -75,6 +94,13 @@ PULSE="$XDG_RUNTIME_DIR/pulse/native"
 RUN=(env -u LD_LIBRARY_PATH)
 [ "$CFW_NAME" = "plumOS" ] && RUN=()
 
+### The hardware itself, where the port has to know it.
+hardware() {
+  cat "${GKDMUSIC_COMPATIBLE:-/proc/device-tree/compatible}" 2>/dev/null | tr '\0' '\n' | grep -qE "$1"
+}
+ZYPEROS_PIXEL2=""
+[ "$CFW_NAME" = "ZyperOS" ] && hardware '^gamekiddy,gkd-pixel2$' && ZYPEROS_PIXEL2=1
+
 ### Sound server where there is one, otherwise ALSA with the firmware's device.
 if [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
   OUTPUT="type \"pulse\"
@@ -83,12 +109,20 @@ if [ "$CFW_NAME" = "ROCKNIX" ] || [ -S "$PULSE" ]; then
   echo "Sound: PulseAudio"
 else
   # Opening the device clicks, so it stays open while paused or stopped.
+  DEVICE="${AUDIODEV:-default}"
+  # The default device of ZyperOS mixes all programs at 48 kHz. Alone on the chip, each song
+  # keeps its own sample rate; where that cannot be opened, the default device is used.
+  [ -n "$ZYPEROS_PIXEL2" ] && [ -z "$AUDIODEV" ] && DEVICE="${GKDMUSIC_CHIP:-plughw:0,0}"
+  custom=$(setting SOUND_DEVICE)
+  [ -n "$custom" ] && DEVICE="$custom"
   OUTPUT="type \"alsa\"
-  device \"${AUDIODEV:-default}\"
+  device \"$DEVICE\"
   close_on_pause \"no\"
   always_on \"yes\""
+  [ "$DEVICE" != "${AUDIODEV:-default}" ] && OUTPUT="$OUTPUT
+  fallback_device \"${AUDIODEV:-default}\""
   SOUND=(--alsa)
-  echo "Sound: ALSA ${AUDIODEV:-default}"
+  echo "Sound: ALSA $DEVICE"
 fi
 MIXER=none
 
@@ -113,10 +147,10 @@ fi
 # The GKD Pixel2 has the headphone contact on this pin, high when something is plugged in.
 # The firmware's driver keeps it for itself, so the player reads its level at this address.
 HEADPHONE_PIN="$GKDMUSIC_HEADPHONE_PIN"
-if [ "$CFW_NAME" = "plumOS" ] &&
-   tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | grep -qE 'rk3326|px30'; then
-  HEADPHONE_PIN=gpio2:22@ff260050
-fi
+[ "$CFW_NAME" = "plumOS" ] && hardware 'rk3326|px30' && HEADPHONE_PIN=gpio2:22@ff260050
+# ZyperOS moves the sound to the speaker as soon as the driver reports the change, 150 ms after
+# it happened. "=" has the player look at the pin alone, so that the music stops before that.
+[ -n "$ZYPEROS_PIXEL2" ] && HEADPHONE_PIN="=gpio2:22@ff260050"
 [ -n "$HEADPHONE_PIN" ] && SOUND+=(--headphone-pin "$HEADPHONE_PIN")
 [ -n "$GKDMUSIC_SOUND_ROOT" ] && SOUND+=(--sound-root "$GKDMUSIC_SOUND_ROOT")
 

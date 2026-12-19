@@ -2,7 +2,7 @@
 
 日本語 | [English](README.en.md)
 
-GKD 350H Ultra（1600×1440）向けのローカル音楽プレーヤー。画面表示は日本語と英語（「Settings」の「言語 / Language」で切り替え）。ROCKNIX系のOSと、plumOS（GKD Pixel2）に対応します。ネットワークは使いません。640×480などの小さい画面では、文字の大きい専用の配置に自動で切り替わります。
+GKD 350H Ultra（1600×1440）向けのローカル音楽プレーヤー。画面表示は日本語と英語（「Settings」の「言語 / Language」で切り替え）。ROCKNIX系のOSと、plumOS、ZyperOS（GKD Pixel2）に対応します。ネットワークは使いません。640×480などの小さい画面では、文字の大きい専用の配置に自動で切り替わります。
 
 ## 入れ方
 
@@ -12,7 +12,7 @@ ZIPを展開せずに `roms/ports/autoinstall` へ置き、PortMasterを起動�
 
 音楽は `roms/music` に入れます。別の場所を使うときは `mx5kmusic/config.example.ini` を `mx5kmusic/conf/config.ini` としてコピーし、`MUSIC_DIR` を絶対パスで書き換えます。音楽ファイルは読み取るだけで、変更しません。
 
-plumOS（GKD Pixel2）では、カード（`PLUMOS_USER`）直下の `Music` が音楽フォルダです。`Music` が空で `roms/music` に曲があれば、そちらを使います。手動で入れるときの置き場所は `roms/ports` です。
+plumOSとZyperOS（GKD Pixel2）では、カード直下の `Music` が音楽フォルダです。`Music` に曲がなく、`roms/music`（ZyperOSでは `Roms/music`）に曲があれば、そちらを使います。両方に曲があるときは `Music` だけを使います。手動で入れるときの置き場所は `roms/ports`（ZyperOSでは `Roms/Ports`）です。
 
 対応形式: FLAC、MP3、AAC/M4A、ALAC、Ogg Vorbis、Opus、WAV、AIFF。
 
@@ -57,6 +57,8 @@ plumOSでは、本体の音量ボタンで、アプリが音量を30段階（1�
 「Settings」の「音量設定」の行で決定ボタンを押すと、「ソフトボリューム」と「システムボリューム」が切り替わります。システムボリュームからソフトボリュームに戻すときは、大きな音が出ないよう1秒ほど消音します。「システムボリューム」では、アプリは音に手を加えず、音量ボタンで本体の音量（20段階）が変わります。聞き比べたいときや、本体の音量の方が好みのときに使ってください。
 
 スピーカーとヘッドホンの音量は、どちらの方式でも別々に記憶します。それぞれをつないだ状態で音量ボタンを押して決めておくと、抜き差ししたときに切り替わります。アプリを終了すると、本体の音量は起動前の値に戻ります。
+
+ZyperOS（GKD Pixel2）では、曲のサンプリングレートのまま出力します（8、16、32、44.1、48、96 kHz。それ以外は近いレートに変換します）。音声チップを直接使うため、ZyperOSのイコライザーと音量ブーストは効かず、アプリを開いている間は、ほかのプログラムの音（MENUボタンのメニューの操作音など）が出ません。これらを使うときは、`mx5kmusic/conf/config.ini` に `SOUND_DEVICE=default` と書いてください。音はZyperOSの48 kHzのミキサーを通ります。
 
 ## 言語 / Language
 

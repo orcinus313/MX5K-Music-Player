@@ -1,0 +1,39 @@
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -73,15 +73,11 @@
+ public:
+     // pin is "<chip>:<line>@<address>", for boards whose sound driver does not watch the
+     // socket. The address is that of the register with the levels of the chip's pins.
++    // With "=" before it, only the pin is asked: the kernel waits 150 ms before it reports a
++    // change, and a firmware that moves the sound at that report would be as fast as the player.
+     Socket(std::string root, const std::string& pin) : root_(std::move(root)) {
+-        openInputs();
+-        openControls();
+-        openCables();
+-        if (sources_.empty() || sources_.back().kind == Kind::Cable) {
+-            const auto before = sources_.size();
+-            openPin(pin);
+-            if (sources_.size() == before) openRegister(pin);
+-        }
++        if (!pin.empty() && pin[0] == '=') openRegister(pin.substr(1));
++        if (sources_.empty()) openAll(pin);
+         describe();
+     }
+     ~Socket() { for (const auto& source : sources_) if (source.fd >= 0) close(source.fd); }
+@@ -101,6 +97,16 @@
+     }
+ 
+ private:
++    void openAll(const std::string& pin) {
++        openInputs();
++        openControls();
++        openCables();
++        if (sources_.empty() || sources_.back().kind == Kind::Cable) {
++            const auto before = sources_.size();
++            openPin(pin);
++            if (sources_.size() == before) openRegister(pin);
++        }
++    }
+     enum class Kind { Input, Control, Cable, Pin, Register };
+     struct Source {
+         Kind kind;

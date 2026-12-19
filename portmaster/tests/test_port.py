@@ -13,6 +13,7 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 import zipfile
 
@@ -480,8 +481,8 @@ def main():
                          stderr=(WORK / "pulse.log").open("w"))]
     try:
         wait_for((XDG / "pulse/native").exists, "sound server")
-        scenarios()
-        plumos()
+        for part in sys.argv[1:] or PARTS:
+            PARTS[part]()
     finally:
         if (PORT / "log.txt").exists():
             shutil.copyfile(PORT / "log.txt", WORK / "log-last.txt")
@@ -815,18 +816,17 @@ esac
     def mpd_volume(value):
         wait_for(lambda: status().get("volume") == str(value), f"MPD volume {value}", 5)
 
-    def key(way, value):
-        """One event of the volume buttons, as the kernel gives it on arm64."""
+    def key(way, *values):
+        """Events of the volume buttons, as the kernel gives them on arm64."""
         fifo = os.open(keys, os.O_WRONLY | os.O_NONBLOCK)
-        os.write(fifo, struct.pack("<qqHHi", 0, 0, 1, 115 if way > 0 else 114, value))
+        os.write(fifo, b"".join(struct.pack("<qqHHi", 0, 0, 1, 115 if way > 0 else 114, v) for v in values))
         os.close(fifo)
 
     def button(way, times=1):
         """The player counts the press; the firmware's service also changes the file."""
         for _ in range(times):
-            key(way, 1)
+            key(way, 1, 0)  # Together, or a pause of a busy computer would make it a held button.
             volume.write_text(f"{min(20, max(0, int(volume.read_text()) + way))}\n")
-            key(way, 0)
             time.sleep(0.2)
 
     mpd_volume(88)
@@ -1065,6 +1065,106 @@ esac
     pad("+back", "+start")
     assert_clean(process, "plumos-music-folder")
 
+
+def zyperos():
+    """ZyperOS keeps music at the top of the card; the ports and other folders are in Roms."""
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/roms"\nCFW_NAME="ZyperOS"\n')
+    card = WORK / "zyperos-card"
+    os.environ["GKDMUSIC_CARD"] = str(card)
+
+    def library(label, expected):
+        process = launch()
+        found = files()
+        pad("+back", "+start")
+        assert_clean(process, label)
+        assert found == expected, (label, found)
+
+    # Only what a computer or the firmware leaves there: the folder beside the ports is used.
+    (card / "Music/Singles").mkdir(parents=True)
+    (card / "Music/Singles/._歌.flac").write_bytes(b"x")
+    (card / "Music/readme.txt").write_text("x")
+    library("zyperos-roms-music", {p.relative_to(MUSIC).as_posix() for p in MUSIC.rglob("*") if p.is_file()})
+    (card / "Music/Singles/._歌.flac").unlink()  # MPD lists any file with the name of a song.
+    shutil.copyfile(MUSIC / "盤A/01.flac", card / "Music/Singles/歌.FLAC")
+    library("zyperos-card-music", {"Singles/歌.FLAC"})
+
+    # The GKD Pixel2: the chip is opened directly, and the mixer of the system at 48 kHz
+    # when that fails, either at opening or when the format is set.
+    triplet = "aarch64-linux-gnu"
+    system, sound, config = WORK / "zyperos-system", WORK / "zyperos.raw", CONF / "config.ini"
+    rates, memory = Path(f"{sound}.rates"), system / "dev/mem"
+    cable = system / "sys/class/extcon/extcon0/cable.0"
+    for folder in (WORK / "alsa-lib", cable, memory.parent):
+        folder.mkdir(parents=True, exist_ok=True)
+    run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-O1", "-Wall", "-DPIC", "/port/tests/strict_pcm.c", "-o",
+        WORK / "alsa-lib/libasound_module_pcm_strict.so", "-lasound")
+    (WORK / "zyperos-asound.conf").write_text("""
+pcm.chip { type plug slave.pcm { type strict } }
+pcm.refusing { type plug slave { pcm { type strict } rate 500000 } }
+pcm.!default { type plug slave.pcm { type strict mixer true } }
+""")
+    (WORK / "compatible").write_bytes(b"gamekiddy,gkd-pixel2\0rockchip,rk3326\0")
+    (cable / "name").write_text("HEADPHONE\n")
+    (cable / "state").write_text("1\n")  # The driver's report, which comes late or never here.
+
+    def plugged(yes):
+        with memory.open("r+b" if memory.exists() else "wb") as file:
+            file.truncate(0xff261000)
+            file.seek(0xff260050)
+            file.write((0xffffffff if yes else 0xffffffff ^ 1 << 22).to_bytes(4, "little"))
+
+    plugged(True)
+    os.environ.update(GKDMUSIC_COMPATIBLE=str(WORK / "compatible"), GKDMUSIC_SOUND_ROOT=str(system),
+                      STRICT_PCM_FILE=str(sound), ALSA_PLUGIN_DIR=str(WORK / "alsa-lib"),
+                      ALSA_CONFIG_PATH=str(WORK / "zyperos-asound.conf"), XDG_RUNTIME_DIR=str(WORK / "nothing"))
+
+    def song(rate):
+        rates.unlink(missing_ok=True)
+        size = sound.stat().st_size if sound.exists() else 0
+        mpd("clear")
+        mpd('add "Singles/歌.FLAC"')
+        mpd("repeat 1")
+        press("start")
+        wait_for(lambda: sound.exists() and sound.stat().st_size > size + 200000, "sound", 15)
+        assert "error" not in status() and status()["state"] == "play", status()
+        assert set(rates.read_text().split()) == {rate}, (rate, rates.read_text())
+
+    os.environ["GKDMUSIC_CHIP"] = "chip"
+    process = launch()
+    song("44100")
+    passed("zyperos: a song keeps its sample rate")
+    time.sleep(1)
+    pulled = time.monotonic()
+    plugged(False)
+    while status()["state"] != "pause":
+        assert time.monotonic() - pulled < 5, "pause when the headphones are pulled"
+        time.sleep(0.002)
+    delay = time.monotonic() - pulled
+    print(f"paused {delay * 1000:.0f} ms after the headphones were pulled")
+    assert delay < 0.15, delay
+    size = sound.stat().st_size
+    time.sleep(1)
+    tail = sound.read_bytes()[size // 4 * 4 + 44100:]
+    assert not any(tail), "silence after the pause"
+    pad("+back", "+start")
+    assert_clean(process, "zyperos-headphones")
+    for chip in ("missing", "refusing"):
+        os.environ["GKDMUSIC_CHIP"] = chip
+        process = launch()
+        song("48000")
+        pad("+back", "+start")
+        assert_clean(process, f"zyperos-chip-{chip}")
+    os.environ["GKDMUSIC_CHIP"] = "chip"
+    config.write_text("SOUND_DEVICE=default\n")
+    process = launch()
+    song("48000")
+    pad("+back", "+start")
+    assert_clean(process, "zyperos-chosen-device")
+    config.unlink()
+
+
+# Each part starts from a new installation and can run by itself.
+PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos}
 
 if __name__ == "__main__":
     main()

@@ -1,5 +1,6 @@
 /* Test-only ALSA device that plays in real time into a file and, like the sound router
- * of plumOS, takes being polled between a drop and the next prepare for a lost device. */
+ * of plumOS, takes being polled between a drop and the next prepare for a lost device.
+ * With "mixer true" it takes only the rate and sizes of the mixer of ZyperOS. */
 #include <alsa/asoundlib.h>
 #include <alsa/pcm_external.h>
 #include <stdint.h>
@@ -33,8 +34,15 @@ static int stop(snd_pcm_ioplug_t *io) {
 
 static int prepare(snd_pcm_ioplug_t *io) {
     struct strict *s = io->private_data;
+    char name[4096];
+    FILE *rates;
     s->running = 0;
     s->written = 0;
+    snprintf(name, sizeof name, "%s.rates", getenv("STRICT_PCM_FILE"));
+    if ((rates = fopen(name, "a"))) {
+        fprintf(rates, "%u\n", io->rate);
+        fclose(rates);
+    }
     return 0;
 }
 
@@ -78,12 +86,13 @@ static const snd_pcm_ioplug_callback_t callbacks = {
 };
 
 SND_PCM_PLUGIN_DEFINE_FUNC(strict) {
-    static const unsigned access[] = {SND_PCM_ACCESS_RW_INTERLEAVED}, format[] = {SND_PCM_FORMAT_S16_LE};
+    static const unsigned access[] = {SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_ACCESS_MMAP_INTERLEAVED}, format[] = {SND_PCM_FORMAT_S16_LE};
     const struct itimerspec tick = {{0, 10000000}, {0, 10000000}};
     struct strict *s = calloc(1, sizeof *s);
-    int err;
+    int err, mixer = 0;
+    snd_config_t *option;
     (void)root;
-    (void)conf;
+    if (snd_config_search(conf, "mixer", &option) >= 0) mixer = snd_config_get_bool(option) > 0;
     s->file = fopen(getenv("STRICT_PCM_FILE"), "ab");
     s->io.version = SND_PCM_IOPLUG_VERSION;
     s->io.name = "strict";
@@ -93,12 +102,12 @@ SND_PCM_PLUGIN_DEFINE_FUNC(strict) {
     s->io.poll_events = POLLIN;
     timerfd_settime(s->io.poll_fd, 0, &tick, NULL);
     if ((err = snd_pcm_ioplug_create(&s->io, name, stream, mode)) < 0) return err;
-    snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_ACCESS, 1, access);
+    snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_ACCESS, 2, access);
     snd_pcm_ioplug_set_param_list(&s->io, SND_PCM_IOPLUG_HW_FORMAT, 1, format);
     snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_CHANNELS, 2, 2);
-    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_RATE, 8000, 96000);
-    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, 256, 65536);
-    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, 1024, 262144);
+    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_RATE, mixer ? 48000 : 8000, mixer ? 48000 : 96000);
+    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_PERIOD_BYTES, mixer ? 2048 : 256, mixer ? 2048 : 65536);
+    snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_BUFFER_BYTES, mixer ? 8192 : 1024, mixer ? 8192 : 262144);
     snd_pcm_ioplug_set_param_minmax(&s->io, SND_PCM_IOPLUG_HW_PERIODS, 2, 8);
     *pcmp = s->io.pcm;
     return 0;
