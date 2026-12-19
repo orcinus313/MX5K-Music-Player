@@ -1,0 +1,82 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -42,6 +42,7 @@
+     std::string replaygainWorker, replaygainState, initProbe, backlight, soundRoot, volumeFile, usbTool, headphonePin, volumeStore, thumbnailDir;
+     std::vector<std::string> art;
+     int idleGraceMs = 0, volumeSteps = 0;
++    int speakerLevel = 0;
+     bool v37BacklightWake = false, updateLibrary = false, alsa = false;
+     bool trace = false, fullscreen = false, top = false, software = false;
+ };
+@@ -82,6 +83,7 @@
+         else if (key == "--thumbnail-dir") o.thumbnailDir = value();
+         else if (key == "--volume-file") o.volumeFile = value();
+         else if (key == "--volume-steps") o.volumeSteps = std::atoi(value().c_str());
++        else if (key == "--speaker-level") o.speakerLevel = std::atoi(value().c_str());
+         else if (key == "--usb-tool") o.usbTool = value();
+         else if (key == "--volume-store") o.volumeStore = value();
+         else if (key == "--headphone-pin") o.headphonePin = value();
+@@ -1117,7 +1119,7 @@
+     ReplayGain replaygain;
+     std::string thumbActive;
+     sound::Watch soundWatch{opts.soundRoot, opts.headphonePin, opts.socket,
+-                           opts.volumeFile, opts.volumeSteps, opts.volumeStore};
++                           opts.volumeFile, opts.volumeSteps, opts.volumeStore, opts.speakerLevel};
+     sound::UsbTool usbTool{opts.usbTool};
+     bool searchingUsb = false, pauseSeen = false;
+     std::string pauseNotice;
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -510,8 +510,11 @@
+ class Watch {
+ public:
+     enum class Change { None, HeadphonesOut, UsbOut, UsbIn };
+-    Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store)
+-        : root_(std::move(root)), mpd_(std::move(mpd)), socket_(root_, pin),
++    // speakerLevel is MPD's volume while the speaker plays, for a chip that overflows when it
++    // adds up left and right, before its own volume. Headphones get the samples unchanged.
++    Watch(std::string root, const std::string& pin, std::string mpd, std::string volume, int steps, std::string store,
++          int speakerLevel)
++        : root_(std::move(root)), mpd_(std::move(mpd)), speakerLevel_(speakerLevel), socket_(root_, pin),
+           volumes_(std::move(volume), steps, std::move(store), mpd_), volumesKept_(volumes_.available()), thread_(&Watch::run, this) {}
+     ~Watch() {
+         stopping_ = true;
+@@ -554,6 +557,13 @@
+                 known = look;
+                 headphones = known;
+             }
++            if (speakerLevel_ > 0 && known >= 0 && now >= tellAgain_) {
++                const int level = known == 1 ? 100 : speakerLevel_;
++                if (level != told_) {
++                    if (setLevel(level)) told_ = level;
++                    else tellAgain_ = now + milliseconds(500);
++                }
++            }
+             // Headphones get their volume at the first contact, the speaker only after the pause.
+             if (usb_ != 1) {
+                 const bool first = known < 0;
+@@ -567,6 +577,14 @@
+             std::this_thread::sleep_for(milliseconds(look == 1 || look != known ? 5 : volumesKept_ ? 20 : 100));
+         }
+     }
++    bool setLevel(int percent) const {
++        auto* connection = mpd_connection_new(mpd_.c_str(), 0, 1000);
++        if (!connection) return false;
++        const bool good = mpd_connection_get_error(connection) == MPD_ERROR_SUCCESS &&
++                          mpd_run_set_volume(connection, static_cast<unsigned>(percent));
++        mpd_connection_free(connection);
++        return good;
++    }
+     // Going on right away empties the buffers and leaves a short gap.
+     void pause(bool goOn) const {
+         if (mpd_.empty()) return;
+@@ -585,6 +603,9 @@
+     }
+ 
+     std::string root_, mpd_;
++    const int speakerLevel_;
++    int told_ = -1;
++    std::chrono::steady_clock::time_point tellAgain_{};
+     Socket socket_;
+     Volumes volumes_;
+     const bool volumesKept_;

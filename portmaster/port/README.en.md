@@ -60,6 +60,8 @@ The speaker and headphones each keep their own volume, with either method. Set e
 
 On ZyperOS (GKD Pixel2), songs are played at their own sample rate (8, 16, 32, 44.1, 48 or 96 kHz; others are converted to a near one). The player uses the sound chip directly, so ZyperOS's equalizer and volume boost have no effect, and other programs (such as the sounds of the MENU button's menu) are silent while the player is open. To use them, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`; the sound then goes through ZyperOS's 48 kHz mixer.
 
+On ZyperOS (GKD Pixel2), the built-in speaker gets the sound 6 dB lower. The sound chip overflows when it adds up left and right for the speaker, which distorts loud songs even at a low volume. Turn the volume up if it is too quiet. The sound for headphones is not changed.
+
 ## Language
 
 Each press of confirm on "言語 / Language" in Settings switches between Japanese and English. Song, album and artist names are not translated.

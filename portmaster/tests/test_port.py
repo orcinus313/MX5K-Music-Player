@@ -1129,9 +1129,21 @@ pcm.!default { type plug slave.pcm { type strict mixer true } }
         assert "error" not in status() and status()["state"] == "play", status()
         assert set(rates.read_text().split()) == {rate}, (rate, rates.read_text())
 
+    def scaled(volume, factor):
+        """The chip gets the song times factor/1024, and unchanged with headphones."""
+        wait_for(lambda: status().get("volume") == str(volume), f"MPD volume {volume}", 5)
+        time.sleep(1.5)  # What waits in the buffers still has the old level.
+        size = sound.stat().st_size // 4 * 4 + 4
+        wait_for(lambda: sound.stat().st_size > size + 8000, "sound to compare", 10)
+        block = sound.read_bytes()[size:size + 8000]
+        decoded = array.array("h", subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", card / "Music/Singles/歌.FLAC",
+                                                   "-f", "s16le", "-"], capture_output=True, check=True).stdout)
+        assert any(block) and block in array.array("h", ((x * factor + 512) >> 10 for x in decoded)).tobytes(), volume
+
     os.environ["GKDMUSIC_CHIP"] = "chip"
     process = launch()
     song("44100")
+    scaled(100, 1024)
     passed("zyperos: a song keeps its sample rate")
     time.sleep(1)
     pulled = time.monotonic()
@@ -1146,6 +1158,14 @@ pcm.!default { type plug slave.pcm { type strict mixer true } }
     time.sleep(1)
     tail = sound.read_bytes()[size // 4 * 4 + 44100:]
     assert not any(tail), "silence after the pause"
+    press("start")
+    wait_for(lambda: status()["state"] == "play", "playing on the speaker", 10)
+    scaled(90, 513)
+    plugged(True)
+    scaled(100, 1024)
+    plugged(False)
+    wait_for(lambda: status()["state"] == "pause", "second pause", 5)
+    passed("zyperos: 6 dB less for the speaker only")
     pad("+back", "+start")
     assert_clean(process, "zyperos-headphones")
     for chip in ("missing", "refusing"):

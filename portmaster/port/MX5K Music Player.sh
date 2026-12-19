@@ -144,6 +144,12 @@ if [ "$CFW_NAME" = "plumOS" ]; then
     SOUND+=(--usb-tool "$USB_DAC")
   fi
 fi
+# The sound chip of the GKD Pixel2 adds up left and right for its speaker before it applies the
+# volume, so loud songs are distorted at any volume. 90 is -6 dB, half: that cannot overflow.
+if [ -n "$ZYPEROS_PIXEL2" ] && [ "${SOUND[0]}" = --alsa ]; then
+  MIXER=software
+  SOUND+=(--speaker-level 90)
+fi
 # The GKD Pixel2 has the headphone contact on this pin, high when something is plugged in.
 # The firmware's driver keeps it for itself, so the player reads its level at this address.
 HEADPHONE_PIN="$GKDMUSIC_HEADPHONE_PIN"
