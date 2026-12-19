@@ -1,0 +1,26 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -658,19 +658,16 @@
+         return !group.folder.empty() || screen.category == Folders || screen.category == Genres;
+     }
+     // Inside an album, a folder or a genre, playback goes on to its last song. Elsewhere only
+-    // the song itself is played.
++    // the song itself is played. Either way these songs become the whole queue.
+     void playTrack(const std::string& uri) {
+-        Command cmd{Operation::PlayUri, 0, uri};
++        Command cmd{Operation::PlayAlbum};
+         if (const auto* album = currentGroup(screen); album && wholeGroup(*album)) {
+             for (const auto index : album->tracks) {
+                 const auto& item = screen.library.catalog->tracks[index].uri;
+-                if (item == uri) {
+-                    cmd.operation = Operation::PlayAlbum;
+-                    cmd.value = static_cast<int>(cmd.uris.size());
+-                }
++                if (item == uri) cmd.value = static_cast<int>(cmd.uris.size());
+                 cmd.uris.push_back(item);
+             }
+-        }
++        } else cmd.uris = {uri};
+         request(std::move(cmd));
+     }
+     void choose(Choice choice, std::string selected) {

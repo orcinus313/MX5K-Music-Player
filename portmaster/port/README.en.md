@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text.
+A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text, and on wide screens such as 1920×1080 to one that fills the screen.
 
 ## Installing
 
@@ -23,7 +23,7 @@ Buttons are named as printed on the device.
 | Button | Action |
 |---|---|
 | D-pad | Select. In lists, hold up or down to keep moving. On Now Playing, up and down move between the position bar and the row of buttons, and left and right choose a button (on the position bar they move 5 seconds, and go on while held; confirm to jump there) |
-| B / A | Confirm / Back (A / B on plumOS for the GKD Pixel2 and on KNULLI for the TrimUI Brick; follow the hints at the bottom of the screen) |
+| B / A | Confirm / Back (A / B on plumOS for the GKD Pixel2, on KNULLI for the TrimUI Brick, and on ROCKNIX for the MANGMI AIR X; follow the hints at the bottom of the screen) |
 | L / R | Switch screens |
 | L2 | Previous song within the first 3 seconds of a song, otherwise back to the start of the song (works on every screen) |
 | R2 | Next song (works on every screen) |
@@ -34,13 +34,15 @@ Buttons are named as printed on the device.
 | Hold SELECT (about 1 s) | Turn off only the screen; the music goes on |
 | SELECT + START | Quit (hold SELECT and press START) |
 
+"Track 3 / 12" on Now Playing means the third of the 12 songs in the queue. It is not shown for a song chosen under "All Songs".
+
 Confirm and Back can be swapped with "Swap A/B Buttons" (A/Bボタンの入れ替え) in Settings. The change takes effect at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing.
 
 When no button is pressed for a while, the screen turns off by itself. Each press of confirm on "Power" (電源管理) in Settings changes the time: 30 s, 1 min, 3 min, 5 min, never. The default is 1 minute.
 
 While the screen is off, any button in the table above turns it back on. That press only wakes the screen and does nothing else. The volume buttons work with the screen off. If the device cannot switch its backlight, this feature is not shown.
 
-When you choose a song in an album, the player plays from that song to the end of the album and stops. Press START after it stops to play again from the first track. With repeat on, it goes back to the first track without stopping. The queue is replaced by all the songs of that album. Songs chosen under "Folders" and "Genres" behave the same way. A song chosen under "All Songs", "Search" or "Favorites" is added to the queue on its own and played.
+When you choose a song in an album, the player plays from that song to the end of the album and stops. Press START after it stops to play again from the first track. With repeat on, it goes back to the first track without stopping. The queue is replaced by all the songs of that album. Songs chosen under "Folders" and "Genres" behave the same way. A song chosen under "Search" or "Favorites" replaces the queue and is played on its own. A song chosen under "All Songs" is added to the end of the queue and played, unless it is already there; after it, the queue goes on. To keep the queue and add a song to it, press Y and choose "Add to End of Queue" or "Play Next".
 
 Songs in a folder are sorted by track number. A folder with songs that have no number, or share a number, is sorted by file name. Songs in a genre are grouped by album.
 
@@ -61,6 +63,8 @@ The speaker and headphones each keep their own volume, with either method. Set e
 On ZyperOS (GKD Pixel2), songs are played at their own sample rate (8, 16, 32, 44.1, 48 or 96 kHz; others are converted to a near one). The player uses the sound chip directly, so ZyperOS's equalizer and volume boost have no effect, and other programs (such as the sounds of the MENU button's menu) are silent while the player is open. To use them, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`; the sound then goes through ZyperOS's 48 kHz mixer.
 
 On ZyperOS (GKD Pixel2), the built-in speaker gets the sound 6 dB lower. The sound chip overflows when it adds up left and right for the speaker, which distorts loud songs even at a low volume. Turn the volume up if it is too quiet. The sound for headphones is not changed.
+
+On ROCKNIX, the player uses the device's own volume, which is kept separately for the speaker and headphones. While the player is open, the volume buttons go on from the volume of the output in use, also right after you plug or unplug headphones. On the MANGMI AIR X, the system's sound driver fixes the output at 48 kHz and 16 bits, so every song is converted to 48 kHz.
 
 On KNULLI (TrimUI Brick), songs are played at their own sample rate (8, 11.025, 12, 16, 22.05, 24, 32, 44.1, 48, 96 or 192 kHz; 88.2 and 176.4 kHz are converted to 44.1 kHz). The player uses the sound chip directly, and the volume buttons set the chip's volume in 30 steps (1.2 to 2.3 dB each, down to about -50 dB). The speaker and headphones each keep their own volume. KNULLI's own volume (in percent) is not used, and goes back to what it was when you quit. If KNULLI shows its volume when you press a volume button, that is not the player's volume; Now Playing shows the player's, such as "-22.0 dB".
 
@@ -90,7 +94,9 @@ Unplugging the DAC or quitting the player sets the port back to charging. If the
 
 ## Settings and log
 
-`mx5kmusic/conf/` holds the library index, queue, playlists, favorites, screen layout, the language, button and screen-off settings, the volume of each output, and small copies of the album art. If something does not work, look at `mx5kmusic/log.txt`.
+`mx5kmusic/conf/` holds the library index, queue, playlists, favorites, screen layout, the language, button and screen-off settings, the volume of each output, and small copies of the album art. If something does not work, look at `mx5kmusic/log.txt`. The log of the start before is kept in `log-old.txt`.
+
+On KNULLI the player writes the temperature, processor speed, charging state and the like to `mx5kmusic/health.txt` every 30 seconds, to find out why a device froze (`health-old.txt` is from the start before).
 
 ## Included software
 

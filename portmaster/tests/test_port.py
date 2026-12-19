@@ -261,14 +261,12 @@ def browse(names):
     everything = names | set(first) | set(second)
     assert files() == everything
     mpd("clear")
-    time.sleep(3)
+    wait_for(lambda: "updating_db" not in status(), "update of the new folders")
+    time.sleep(8)  # The player reads the new catalog, and nothing outside it tells when.
 
     def started(uris, position):
         wait_for(lambda: [row.split("file: ", 1)[1] for row in mpd("playlist")] == uris, f"queue {uris}", 10)
         wait_for(lambda: (status()["state"], status().get("song")) == ("play", str(position)), f"song {position}", 10)
-
-    def now(uri):
-        wait_for(lambda: status("currentsong").get("file") == uri and status()["state"] == "play", uri, 10)
 
     folders = sorted({str(Path(uri).parent) if "/" in uri else "" for uri in everything}, key=str.encode)
     press("rightshoulder", *["dpdown"] * 6, "a", *["dpdown"] * folders.index("00a"), "a")
@@ -301,12 +299,13 @@ def browse(names):
     press("start")
     screenshot("22-search-results")
     press("a")
-    now(second[0])
+    started([second[0]], 0)  # In place of the songs of the artist.
     # Hiragana is followed by one set of letters, and ZE finds Zebra.
     press("b", "a", "y", "dpright", "dpright", "dpright", "dpright", "a", "dpdown", "dpdown", *["dpleft"] * 3)
     screenshot("21-search-letters")
     press("b", "a", "y", *["dpdown"] * 2, "dpright", "a", *["dpup"] * 2, *["dpright"] * 3, "a", "start", "a")
-    now(second[1])
+    started([second[1]], 0)
+    passed("a found song becomes the whole queue")
     press("y")
     screenshot("23-search-menu")
     press("dpdown", "a")
@@ -330,6 +329,55 @@ def browse(names):
     screenshot("26-search-left")
     assert status("currentsong")["file"] == second[0] and status()["state"] == "pause", status()
     passed("search with the gamepad")
+
+    # A song from the list of all songs joins the queue, and its place there is not shown.
+    single = PORT / "conf/layout.single"
+
+    def queue():
+        return [row.split("file: ", 1)[1] for row in mpd("playlist")]
+
+    def marked(uri):
+        wait_for(lambda: (single.read_text().strip() if single.exists() else "") == uri, f"mark {uri!r}", 5)
+
+    marked("")
+    press("a", "a", "start")
+    wait_for(lambda: status()["state"] == "pause", "pause of a single song", 5)
+    chosen = status("currentsong")["file"]
+    assert queue() == second + [chosen] and status()["song"] == "3", (queue(), status())
+    marked(chosen)
+    press("leftshoulder")
+    time.sleep(1)
+    screenshot("27-all-songs-left")
+    press("y")
+    time.sleep(1)
+    screenshot("27-all-songs-top")
+    press("y")
+    passed("a song from all songs joins the queue")
+
+    pad("+back", "+start")
+    assert_clean(process, "browse-single")
+    process = launch()
+    time.sleep(2)
+    marked(chosen)
+    screenshot("28-all-songs-restarted")
+    passed("the mark of a single song outlives a restart")
+    mpd("seekcur 0")
+    press("lefttrigger")
+    wait_for(lambda: status()["song"] == "2", "song before", 5)
+    marked("")
+    mpd("pause 1")
+    time.sleep(1)
+    screenshot("29-queue-again")
+    # The same song again is not queued twice, and chosen from the queue it has its place.
+    press("rightshoulder", "dpdown", "a", "a", "start")
+    wait_for(lambda: (status().get("song"), status()["state"]) == ("3", "pause"), "the single song again", 5)
+    assert queue() == second + [chosen], queue()
+    marked(chosen)
+    # Found by the search instead, it becomes the whole queue: covered above.
+    press("rightshoulder", "a", "start")
+    marked("")
+    passed("other songs of the queue show their place")
+    mpd("pause 1")
     pad("+back", "+start")
     assert_clean(process, "browse")
     for folder in ("00a", "00b"):
@@ -1212,7 +1260,7 @@ def knulli():
             "amixer": f'case "$*" in "-c 0 cget name=\'digital volume\'") echo "  ; type=INTEGER,access=rw---R--,values=1,min=0,max=63,step=0";'
                       f' echo "  : values=$(cat {chip})" ;; "-q -c 0 cset name=\'digital volume\' "*) echo "$6" > {chip} ;; *) exit 1 ;; esac',
             "knulli-audio": f'case "$1" in getSystemVolume) [ -e {system}/silent ] || cat {volume} ;; setSystemVolume) echo "$2" > {volume} ;; esac',
-            "knulli-brightness": f'case "$1" in dispoff) echo 60 > {dark} ;; dispon) rm -f {dark} ;; esac'}.items():
+            "knulli-brightness": f'case "$1" in dispoff) echo 60 > {dark} ;; dispon) [ ! -e {system}/stuck ] || sleep 60; rm -f {dark} ;; esac'}.items():
         (tools / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n{body}\n')
         (tools / name).chmod(0o755)
     run(f"{triplet}-gcc-12", "-shared", "-fPIC", "-O1", "-Wall", "-DPIC", "/port/tests/strict_pcm.c", "-o",
@@ -1238,6 +1286,10 @@ def knulli():
         os.close(fifo)
         time.sleep(0.2)
 
+    for name, text in (("thermal/thermal_zone0/type", "cpu_thermal_zone"), ("thermal/thermal_zone0/temp", "54321"),
+                       ("power_supply/axp2202-battery/status", "Not charging"), ("power_supply/axp2202-battery/capacity", "87")):
+        (system / "sys/class" / name).parent.mkdir(parents=True, exist_ok=True)
+        (system / "sys/class" / name).write_text(text + "\n")
     up, down, menu = 115, 114, 0x13c
 
     # 15% of the system is -49.4 dB, nearest to the player's first step of 43 times 1.16 dB.
@@ -1339,6 +1391,25 @@ def knulli():
     assert status()["state"] == "play"
     passed("knulli: SELECT held turns the screen off")
 
+    (system / "stuck").touch()
+    pad("+back")
+    wait_for(dark.exists, "screen off", 5)
+    pad("-back")
+    press("start", "start")
+    wait_for(lambda: status()["state"] == "pause", "buttons although the system's program hangs", 15)
+    assert "Screen: dispon did not finish in time" in (PORT / "log.txt").read_text()
+    (system / "stuck").unlink()
+    dark.unlink()
+    press("start")
+    wait_for(lambda: status()["state"] == "play", "playback", 5)
+    passed("knulli: a screen program that hangs does not stop the player")
+
+    health = (PORT / "health.txt").read_text()
+    for part in ("cpu_thermal_zone=54321", "status:Not_charging,capacity:87,", " mpd=", " ui=", " up="):
+        assert part in health, (part, health)
+    assert len([line for line in health.splitlines() if " up=" in line]) >= 2, health
+    passed("knulli: the state of the device is written down")
+
     # Along the position left and right go on while held; among the buttons they do not.
     press("leftshoulder")
     mpd("seekcur 0")
@@ -1407,9 +1478,14 @@ def knulli():
     press("start")
     pad("+back", "+start")
     assert_clean_knulli(process, "knulli-exit", remembered)
+    time.sleep(1)
+    left = [entry for entry in Path("/proc").glob("[0-9]*/cmdline") if b"sleep\x0030" in entry.read_bytes()]
+    assert not left, left
     assert amplifier.read_text() == "3\n"
     process = launch()
     amplifier_at(2)
+    assert "cpu_thermal_zone" in (PORT / "health-old.txt").read_text()
+    assert "System: knulli" in (PORT / "log-old.txt").read_text()
     pad("+back", "+start")
     assert_clean_knulli(process, "knulli-headphone-limit-kept", remembered)
     (cable / "state").write_text("0\n")
@@ -1452,6 +1528,116 @@ def knulli():
     shutil.rmtree(songs)
 
 
+def rocknix():
+    """ROCKNIX on the MANGMI AIR X: a gamepad shown as a DualSense, and one remembered volume for
+    the system's buttons beside one for each output of the sound server."""
+    stored, tools, socket_name = WORK / "system.cfg", WORK / "rocknix-tools", WORK / "port-name"
+    identity, menu = Path(f"{PAD}.id"), WORK / "es_input.cfg"
+    (PORTS / "PortMaster/control.txt").write_text(f'''directory="work/roms"
+CFW_NAME="ROCKNIX"
+get_setting() {{ sed -n "s/^$1=//p" {stored}; }}
+set_setting() {{ sed -i "/^$1=/d" {stored}; echo "$1=$2" >> {stored}; }}
+''')
+    # The server of the test has no sockets, so the line is added that the real one prints.
+    tools.mkdir()
+    (tools / "pactl").write_text(f'''#!/bin/sh
+[ "$*" = "list sinks" ] || exec /usr/bin/pactl "$@"
+/usr/bin/pactl list sinks | sed "s/^\tFormats:/\tActive Port: $(cat {socket_name})\\n&/"
+''')
+    (tools / "pactl").chmod(0o755)
+    os.environ.update(PATH=f"{tools}:{os.environ['PATH']}", GKDMUSIC_ES_INPUT=str(menu))
+
+    def sink_volume(name="test"):
+        text = subprocess.run(["pactl", "get-sink-volume", name], capture_output=True, text=True, check=True).stdout
+        return int(text.split("%")[0].split()[-1])
+
+    def remembered(value):
+        wait_for(lambda: stored.read_text().splitlines() == ["other=1", f"audio.volume={value}"],
+                 f"remembered volume {value}, is {stored.read_text()}", 5)
+
+    def press_volume(step):
+        """What the system's program does for a press of a volume button."""
+        value = int(stored.read_text().split("audio.volume=")[1]) + step
+        run("pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%")
+        stored.write_text(f"other=1\naudio.volume={value}\n")
+        return value
+
+    # Headphones were plugged in before the start.
+    stored.write_text("other=1\naudio.volume=60\n")
+    socket_name.write_text("[Out] Headphones\n")
+    run("pactl", "set-sink-volume", "test", "50%")
+    identity.write_text("054c 0ce6\n")
+    menu.write_text('''<inputList>
+	<inputConfig type="joystick" deviceName="Other" deviceGUID="03000000010000000100000001000000">
+		<input name="a" type="button" id="0" value="1" />
+	</inputConfig>
+	<inputConfig type="joystick" deviceName="DualSense" deviceGUID="0300fd574c050000e60c000011810000">
+		<input name="a" type="button" id="1" value="1" />
+		<input name="b" type="button" id="0" value="1" />
+	</inputConfig>
+</inputList>
+''')
+    process = launch()
+    remembered(50)
+    assert sink_volume() == 50
+    time.sleep(4)
+    assert press_volume(5) == 55
+
+    # Another socket of the same output: the server sets its volume a moment after the change.
+    socket_name.write_text("[Out] Speaker\n")
+    run("pactl", "set-sink-mute", "test", "1")
+    run("pactl", "set-sink-mute", "test", "0")
+    time.sleep(0.5)
+    run("pactl", "set-sink-volume", "test", "60%")
+    remembered(60)
+    assert sink_volume() == 60
+    time.sleep(4)
+    assert press_volume(5) == 65
+    time.sleep(1)
+    assert sink_volume() == 65
+    remembered(65)
+
+    # Another output, as where the speaker and the headphones are two of them.
+    run("pactl", "load-module", "module-null-sink", "sink_name=phones")
+    run("pactl", "set-sink-volume", "phones", "30%")
+    time.sleep(1)
+    remembered(65)  # Not in use yet.
+    run("pactl", "set-default-sink", "phones")
+    remembered(30)
+    assert sink_volume("phones") == 30 and sink_volume() == 65
+    run("pactl", "set-default-sink", "test")
+    remembered(65)
+    passed("rocknix: volume buttons go on from the volume of the output in use")
+
+    # The button with A on it is SDL's "b", X is its "y". Library > All tracks > first row.
+    press("rightshoulder", "dpdown", "b")
+    press("b")
+    wait_for(lambda: status()["state"] == "play", "playback with the A button", 10)
+    press("y")
+    wait_for(lambda: status()["state"] == "stop", "stop with the X button", 5)
+    # Another gamepad beside it keeps its names.
+    identity.write_text("045e 028e\n")
+    press("a")
+    wait_for(lambda: status()["state"] == "play", "playback with another gamepad", 10)
+    press("x")
+    wait_for(lambda: status()["state"] == "stop", "stop with another gamepad", 5)
+    pad("+back", "+start")
+    assert_clean(process, "rocknix-exit")
+    left = subprocess.run(["pgrep", "-af", "pactl subscribe|MX5K Music Player.sh"], capture_output=True, text=True).stdout
+    assert not left, left
+
+    # The lower button chosen as A in the system's menu.
+    identity.write_text("054c 0ce6\n")
+    menu.write_text(menu.read_text().replace('"a" type="button" id="1"', '"a" type="button" id="0"'))
+    process = launch()
+    press("rightshoulder", "dpdown", "a")
+    press("a")
+    wait_for(lambda: status()["state"] == "play", "playback with the lower button", 10)
+    pad("+back", "+start")
+    assert_clean(process, "rocknix-lower-button")
+    passed("rocknix: buttons as in the system's menu")
+
+
 def assert_clean_knulli(process, label, remembered):
     """The launcher may have to wait for the system's programs; then nothing is left."""
     process.wait(timeout=30)
@@ -1460,7 +1646,7 @@ def assert_clean_knulli(process, label, remembered):
 
 
 # Each part starts from a new installation and can run by itself.
-PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos, "knulli": knulli}
+PARTS = {"scenarios": scenarios, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
 
 if __name__ == "__main__":
     main()

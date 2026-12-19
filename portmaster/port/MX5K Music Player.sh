@@ -22,6 +22,8 @@ CONFDIR="$GAMEDIR/conf"
 PIDFILE="/tmp/mx5kmusic-mpd.pid"
 
 cd "$GAMEDIR" || exit 1
+# What was written before a device froze must outlive the next start.
+[ -s "$GAMEDIR/log.txt" ] && mv -f "$GAMEDIR/log.txt" "$GAMEDIR/log-old.txt"
 exec > "$GAMEDIR/log.txt" 2>&1
 ### Before it was called MX5K Music Player, the port lived in gkdmusic. Its library,
 ### settings and playlists are copied once; the old folder is left for the user.
@@ -247,6 +249,103 @@ if [ -n "$KNULLI" ]; then
   [ -e "$KROOT/var/run/ports_xbox_layout.flag" ] || KNULLI_OPTIONS+=(--printed-buttons)
 fi
 
+### ROCKNIX shows the gamepads of many handhelds as a DualSense (InputPlumber), whose buttons SDL
+### names by their place: A is the lower one. The system's menu calls the right one A, as printed.
+PADS=()
+if [ "$CFW_NAME" = "ROCKNIX" ]; then
+  menu="${GKDMUSIC_ES_INPUT:-/storage/.config/emulationstation/es_input.cfg}"
+  ids=""
+  for pad in 4c050000e60c=054c:0ce6 4c050000f20d=054c:0df2; do
+    # Button 0 is the lower one. The user may have chosen it as A in the menu.
+    button=$(sed -n "/deviceGUID=\"[0-9a-f]*${pad%=*}/,/<\/inputConfig>/s/.*name=\"a\".* id=\"\([0-9]*\)\".*/\1/p" "$menu" 2>/dev/null | tail -n 1)
+    [ "$button" = 0 ] || ids="$ids${ids:+,}${pad#*=}"
+  done
+  [ -n "$ids" ] && PADS=(--printed-pads "$ids")
+fi
+
+### ROCKNIX remembers one volume, and its volume buttons count from there. The sound server has one
+### for each output, so after a change of the output the first press would jump, perhaps to a very
+### loud one. What really plays is written down then; the sound itself is not touched.
+# Prints "<volume> <output and socket>".
+output_volume() {
+  local sink
+  sink=$(LC_ALL=C timeout 5 pactl get-default-sink 2>/dev/null)
+  [ -n "$sink" ] && LC_ALL=C timeout 5 pactl list sinks 2>/dev/null | awk -v sink="$sink" '
+    $1 == "Name:" { mine = ($2 == sink) }
+    mine && $1 == "Volume:" { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+%$/) { volume = $i; break } }
+    mine && $1 == "Active" && $2 == "Port:" { port = substr($0, index($0, ":") + 2) }
+    END { if (volume != "") { sub(/%/, "", volume); print volume, sink, port } }'
+}
+follow_output() {
+  local event volume output known="" until=0
+  while read -r event; do
+    case "$event" in *" on sink #"*|*" on server"*|*" on card #"*|start) ;; *) continue ;; esac
+    kill -0 "$$" 2>/dev/null || return
+    read -r volume output < <(output_volume)
+    [ -n "$volume" ] || continue
+    if [ "$output" != "$known" ]; then
+      known="$output"
+      until=$((SECONDS + 3))  # The server may set the volume of the new output a moment later.
+    fi
+    if [ "$SECONDS" -le "$until" ] && [ "$(get_setting audio.volume)" != "$volume" ]; then
+      echo "Volume of $output: $volume%"
+      set_setting audio.volume "$volume"
+    fi
+  done
+}
+events_pid=""
+follow_pid=""
+
+### A TrimUI Brick froze during long playback, with nothing in the log. Every 30 seconds its state is
+### written to the card at once, so that the last lines tell what came before.
+HEALTH=""
+[ -n "$KNULLI" ] && HEALTH="$GAMEDIR/health.txt"
+# Prints "<name>=<state>:<processor time>" of a process; the time stands still when it hangs.
+process_state() {
+  echo "$1=$(awk '{ print $3 ":" $14 + $15 }' "/proc/$2/stat" 2>/dev/null)"
+}
+health_line() {
+  local zone supply part line
+  line="$(date '+%F %T') up=$(cut -d' ' -f1 /proc/uptime) load=$(cut -d' ' -f1-3 /proc/loadavg | tr ' ' ,)"
+  line="$line free=$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)MB"
+  for zone in "$KROOT"/sys/class/thermal/thermal_zone*; do
+    [ -r "$zone/temp" ] && line="$line $(cat "$zone/type" 2>/dev/null)=$(cat "$zone/temp" 2>/dev/null)"
+  done
+  line="$line cpu=$(cat "$KROOT/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq" 2>/dev/null)"
+  for supply in "$KROOT"/sys/class/power_supply/*; do
+    [ -d "$supply" ] || continue
+    line="$line ${supply##*/}="
+    for part in status online capacity voltage_now current_now temp; do
+      [ -r "$supply/$part" ] && line="$line$part:$(cat "$supply/$part" 2>/dev/null | tr ' ' _),"
+    done
+  done
+  line="$line $(process_state mpd "$mpd_pid") $(process_state ui "$ui_pid")"
+  echo "$line sound=$(awk '/^(state|hw_ptr)/ { printf "%s:", $NF }' /proc/asound/card0/pcm0p/sub0/status 2>/dev/null)"
+}
+watch_health() {
+  local nap="" last="" news file
+  trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' TERM
+  # A kernel that crashed may have kept its last words.
+  for file in "$KROOT"/sys/fs/pstore/*; do
+    [ -f "$file" ] && { echo "== ${file##*/}"; tail -n 60 "$file"; } >> "$HEALTH"
+  done
+  while kill -0 "$$" 2>/dev/null; do
+    health_line >> "$HEALTH"
+    # New messages of the kernel, by their time.
+    news=$(dmesg 2>/dev/null | awk -v last="${last:--1}" '
+      match($0, /\[ *[0-9]+\.[0-9]+\]/) { at = substr($0, RSTART + 1, RLENGTH - 2); if (at + 0 > last + 0) print }' | tail -n 40)
+    if [ -n "$news" ]; then
+      echo "$news" >> "$HEALTH"
+      last=$(echo "$news" | tail -n 1 | sed 's/^[^[]*\[ *\([0-9.]*\)\].*/\1/')
+    fi
+    sync "$HEALTH" "$GAMEDIR/log.txt" 2>/dev/null || sync
+    sleep 30 &
+    nap=$!
+    wait "$nap"
+  done
+}
+health_pid=""
+
 mpd_pid=""
 ui_pid=""
 RUNDIR=""
@@ -286,6 +385,8 @@ cleanup() {
     "$SCREEN_TOOL" dispon
   fi
   [ -n "$PLAYING_FILE" ] && rm -f "$PLAYING_FILE"
+  [ -n "$follow_pid" ] && kill "$events_pid" "$follow_pid" 2>/dev/null
+  [ -n "$health_pid" ] && kill "$health_pid" 2>/dev/null
   stop_mpd "$mpd_pid"
   # Only now, when nothing plays that would suddenly be loud. The volume buttons have also
   # moved the system's volume.
@@ -339,6 +440,16 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 
+# get_setting and set_setting come from the system's profile, which control.txt reads.
+if [ "$CFW_NAME" = "ROCKNIX" ] && type get_setting set_setting pactl >/dev/null 2>&1 &&
+    [ -n "$(get_setting audio.volume)" ]; then
+  exec 3< <(echo start; LC_ALL=C exec pactl subscribe 2>/dev/null)
+  events_pid=$!
+  follow_output <&3 &
+  follow_pid=$!
+  exec 3<&-
+fi
+
 BATTERY=()
 for supply in /sys/class/power_supply/*; do
   if [ "$(cat "$supply/type" 2>/dev/null)" = "Battery" ] && [ -r "$supply/capacity" ]; then
@@ -363,8 +474,13 @@ fi
   --settings "$CONFDIR/layout" --history "$CONFDIR/history" \
   --favorites "$CONFDIR/favorites" --playlist-dir "$CONFDIR/playlists" \
   --thumbnail-dir "$CONFDIR/thumbnails" \
-  "${BATTERY[@]}" "${BLANK[@]}" "${KNULLI_OPTIONS[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
+  "${BATTERY[@]}" "${BLANK[@]}" "${KNULLI_OPTIONS[@]}" "${PADS[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
 ui_pid=$!
+if [ -n "$HEALTH" ]; then
+  [ -s "$HEALTH" ] && mv -f "$HEALTH" "$GAMEDIR/health-old.txt"
+  watch_health &
+  health_pid=$!
+fi
 wait "$ui_pid"
 echo "Player exit code: $?"
 ui_pid=""

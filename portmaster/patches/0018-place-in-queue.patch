@@ -1,0 +1,44 @@
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -30,6 +30,7 @@
+         {"リピート OFF", "Repeat OFF"},
+         {" 確定 / ", " Seek / "},
+         {" 取消", " Cancel"},
++        {"トラック  ", "Track  "},
+         {"音量 ", "Volume "},
+         {"    音量 ", "    Volume "},
+         {"   ミュート中", "   Muted"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -58,6 +58,12 @@
+     }
+     return orDash(p.sourceFormat) + " · " + orDash(bits) + " / " + orDash(rate);
+ }
++// The place of the current song in the queue, and the number of songs there.
++std::string placeText(const Playback& p) {
++    const auto found = std::find_if(p.queue.begin(), p.queue.end(), [&](const Song& song) { return song.id == p.song.id; });
++    return tr("トラック  ") + (found == p.queue.end() ? "—" : std::to_string(found - p.queue.begin() + 1)) +
++           " / " + std::to_string(p.queue.size());
++}
+ 
+ }
+ const std::array<std::string, CategoryCount>& libraryCategories() { return categories; }
+@@ -343,6 +349,8 @@
+          "  " + confirmButton(s) + tr(" 確定 / ") + backButton(s) + tr(" 取消") : ""),
+          86, railY - 52, 800, Tiny, textColor);
+     text(p.duration ? clockText(p.duration) : "—", 1400, railY - 52, 110, Tiny, muted);
++    const std::string place = placeText(p);
++    text(place, rail.x + (rail.w - measure(place, Tiny)) / 2, railY - 52, 500, Tiny, muted);
+     const std::array<std::string, 5> controls{tr("前曲"), p.playing ? tr("一時停止") : tr("再生"),
+         tr("次曲"), p.shuffle ? tr("シャッフル ON") : tr("シャッフル OFF"),
+         p.repeat ? tr("リピート ON") : tr("リピート OFF")};
+@@ -384,6 +392,9 @@
+     text(clockText(shown) + (s.seekPreview >= 0 ?
+          "  " + confirmButton(s) + tr(" 確定 / ") + backButton(s) + tr(" 取消") : ""), left + 6, timeY, span - 100, Tiny, textColor);
+     text(total, left + span - 6 - measure(total, Tiny), timeY, 100, Tiny, muted);
++    // While a position is chosen, the hint beside the time needs the room.
++    if (const std::string place = placeText(p); s.seekPreview < 0)
++        text(place, left + (span - measure(place, Tiny)) / 2, timeY, span / 2, Tiny, muted);
+     const SDL_Rect rail{left + 6, railY, span - 12, 8};
+     box(rail, lineColor);
+     box({rail.x, rail.y, static_cast<int>(rail.w * position), rail.h}, accent);

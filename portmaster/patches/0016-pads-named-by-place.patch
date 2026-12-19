@@ -1,0 +1,67 @@
+--- a/src/input.hpp
++++ b/src/input.hpp
+@@ -2,7 +2,9 @@
+ 
+ #include <SDL.h>
+ #include <chrono>
++#include <cstdio>
+ #include <set>
++#include <string>
+ #include <utility>
+ 
+ enum class Action { Up, Down, Left, Right, Confirm, Back, TabLeft, TabRight, Transport, X, Y, Quit, None, PreviousSong, NextSong };
+@@ -32,6 +34,17 @@
+     }
+ }
+ 
++// True for a button of one of these gamepads, a list like "054c:0ce6,054c:0df2". Others that are
++// connected at the same time keep their names.
++inline bool fromPad(const SDL_Event& event, const std::string& pads) {
++    if (pads.empty() || (event.type != SDL_CONTROLLERBUTTONDOWN && event.type != SDL_CONTROLLERBUTTONUP)) return false;
++    auto* pad = SDL_GameControllerFromInstanceID(event.cbutton.which);
++    if (!pad) return false;
++    char id[16];
++    std::snprintf(id, sizeof id, "%04x:%04x", SDL_GameControllerGetVendor(pad), SDL_GameControllerGetProduct(pad));
++    return pads.find(id) != std::string::npos;
++}
++
+ // Holding one button does something else than pressing it, so a press counts when the
+ // button is let go.
+ class Hold {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -45,6 +45,7 @@
+     int idleGraceMs = 0, volumeSteps = 0;
+     int speakerLevel = 0, startVolume = 100;
+     bool printedButtons = false;
++    std::string printedPads;
+     bool v37BacklightWake = false, updateLibrary = false, alsa = false;
+     bool trace = false, fullscreen = false, top = false, software = false;
+ };
+@@ -93,6 +94,7 @@
+         else if (key == "--screen-tool") o.screenTool = value();
+         else if (key == "--playing-file") o.playingFile = value();
+         else if (key == "--printed-buttons") o.printedButtons = true;
++        else if (key == "--printed-pads") o.printedPads = value();
+         else if (key == "--usb-tool") o.usbTool = value();
+         else if (key == "--volume-store") o.volumeStore = value();
+         else if (key == "--headphone-pin") o.headphonePin = value();
+@@ -873,6 +875,9 @@
+             controllers.emplace_back(handle, SDL_GameControllerClose);
+             auto* joystick = SDL_GameControllerGetJoystick(handle);
+             const char* name = joystick ? SDL_JoystickName(joystick) : nullptr;
++            std::printf("Gamepad: %s, %04x:%04x\n", name ? name : "unknown",
++                        SDL_GameControllerGetVendor(handle), SDL_GameControllerGetProduct(handle));
++            std::fflush(stdout);
+             if (name && std::strcmp(name, "gkd_atom_joypad") == 0 &&
+                 SDL_JoystickGetVendor(joystick) == 0x0001 && SDL_JoystickGetProduct(joystick) == 0x2103)
+                 screen.nativeLegends = true;
+@@ -1412,7 +1417,7 @@
+             if (SDL_WaitEventTimeout(&e, repeat.wait(100))) {
+                 do {
+                     if (!triggers.translate(e)) continue;
+-                    if (opts.printedButtons) namePrinted(e);
++                    if (opts.printedButtons || fromPad(e, opts.printedPads)) namePrinted(e);
+                     dirty = dispatch(e) || dirty;
+                     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+                         lastActivity = Clock::time_point::min();

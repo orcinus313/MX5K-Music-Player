@@ -52,6 +52,20 @@ extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
     return static_cast<int>(syscall(SYS_ioctl, fd, request, data));
 }
 
+// The file "<TEST_PAD>.id" makes the gamepad of these events one with that vendor and product.
+static int padId(int index) {
+    const char* path = std::getenv("TEST_PAD");
+    std::ifstream file(std::string(path ? path : "") + ".id");
+    int id[2] = {};
+    return file >> std::hex >> id[0] >> id[1] ? id[index] : 0;
+}
+extern "C" SDL_GameController* SDL_GameControllerFromInstanceID(SDL_JoystickID) {
+    static int pad;
+    return padId(0) ? reinterpret_cast<SDL_GameController*>(&pad) : nullptr;
+}
+extern "C" Uint16 SDL_GameControllerGetVendor(SDL_GameController*) { return static_cast<Uint16>(padId(0)); }
+extern "C" Uint16 SDL_GameControllerGetProduct(SDL_GameController*) { return static_cast<Uint16>(padId(1)); }
+
 namespace {
 struct Pad {
     Pad() {

@@ -1,0 +1,66 @@
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -152,7 +152,10 @@
+     outputWidth_ = w;
+     outputHeight_ = h;
+     small_ = std::min(w / 1600.0, h / 1440.0) < 0.6;
+-    density_ = small_ ? std::min(w / 640.0, h / 480.0) : 1;
++    // The 1600x1440 design would leave a third of a 16:9 screen empty.
++    wide_ = !small_ && w >= h * 1.5;
++    small_ = small_ || wide_;
++    density_ = wide_ ? h / 540.0 : small_ ? std::min(w / 640.0, h / 480.0) : 1;
+     width_ = small_ ? static_cast<int>(std::lround(w / density_)) : 1600;
+     height_ = small_ ? static_cast<int>(std::lround(h / density_)) : 1440;
+     SDL_RenderSetLogicalSize(renderer_, width_, height_);
+@@ -348,7 +351,11 @@
+                s.simulated || p.connected, i == 1 && p.playing ? 5 : i);
+ }
+ void View::playingSmall(const Screen& s, const Playback& p, const Art& art) {
+-    const int left = 12, span = width_ - 24, top = 78;
++    constexpr int top = 78;
++    int left = 12, span = width_ - 24;
++    // Where the controls fit beside the cover, it gets the whole height.
++    const int tall = height_ - top - 40;
++    const bool beside = wide_ && !s.topArt && span - tall - 14 >= 480;
+     const int controlsY = height_ - 100, railY = controlsY - 18, timeY = railY - 34;
+     const std::string title = p.song.title.empty() ? tr("再生キューを選択") : p.song.title;
+     if (s.topArt) {
+@@ -357,7 +364,7 @@
+         text(title, left, y, span, Title, textColor);
+         text(orDash(p.song.artist) + " · " + orDash(p.song.album), left, y + 43, span, Label, accent);
+     } else {
+-        const int size = std::min(timeY - top - 8, width_ * 42 / 100);
++        const int size = beside ? tall : std::min(timeY - top - 8, width_ * 42 / 100);
+         artwork({left, top, size, size}, art);
+         const int x = left + size + 14, w = width_ - left - x;
+         text(title, x, top - 4, w, Title, textColor, 2);
+@@ -366,6 +373,10 @@
+         text(tr("音源  ") + sourceText(p), x, top + 158, w, Tiny, textColor);
+         text(tr("MPD内部  ") + orDash(p.decoded), x, top + 184, w, Tiny, muted);
+         text(tr("出力レート（sink） ") + orDash(s.output.rate), x, top + 210, w, Tiny, muted);
++        if (beside) {
++            left = x;
++            span = w;
++        }
+     }
+     const unsigned shown = s.seekPreview >= 0 ? static_cast<unsigned>(s.seekPreview) : p.elapsed;
+     const double position = p.duration ? std::min(1.0, static_cast<double>(shown) / p.duration) : 0;
+@@ -381,7 +392,7 @@
+         p.shuffle ? tr("シャッフル ON") : tr("シャッフル OFF"), p.repeat ? tr("リピート ON") : tr("リピート OFF")};
+     const int pitch = (span + 8) / 5;
+     for (int i = 0; i < 5; ++i)
+-        button({left + i * pitch, controlsY, pitch - 8, 64}, controls[i], s.focus == i + 1,
++        button({left + i * pitch, controlsY, pitch - (beside ? 4 : 8), 64}, controls[i], s.focus == i + 1,
+                s.simulated || p.connected, i == 1 && p.playing ? 5 : i);
+ }
+ void View::rows(const Screen& s, const Playback& p) {
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -90,6 +90,7 @@
+     SDL_Renderer* renderer_;
+     std::string fontPath_;
+     bool small_ = false;
++    bool wide_ = false;  // Large but wide: the small layout on a canvas 540 high, with the same shape.
+     int width_ = 1600, height_ = 1440, outputWidth_ = 0, outputHeight_ = 0;
+     double density_ = 1;  // Font pixels per canvas unit.
+     std::array<Font, 4> fonts_{{Font(nullptr, TTF_CloseFont), Font(nullptr, TTF_CloseFont),
