@@ -1,0 +1,206 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -432,6 +432,20 @@
+         screen.focus = focus[static_cast<int>(Page::Playing)];
+         clampFocus();
+     }
++    bool onPlaying() const { return screen.page == Page::Playing && screen.overlay.kind == OverlayKind::None; }
++    // The mark beside the position tells the result.
++    void togglePlayingFavorite() {
++        const auto& uri = playback.song.uri;
++        if (uri.empty()) return;
++        std::string trackId;
++        if (screen.library.catalog)
++            for (const auto& track : screen.library.catalog->tracks)
++                if (track.uri == uri) { trackId = track.trackId; break; }
++        if (favorites.toggle(uri, trackId)) {
++            screen.notice.clear();
++            refreshFavorites();
++        } else screen.notice = tr("お気に入りを保存できません");
++    }
+     Screen screen;
+     Playback playback;
+     Art art;
+@@ -454,10 +468,14 @@
+ 
+     void refreshFavorites() {
+         screen.favorites.clear();
++        screen.favoriteUris.clear();
+         if (!screen.library.catalog) return;
+         const auto& tracks = screen.library.catalog->tracks;
+         for (std::size_t i = 0; i < tracks.size(); ++i)
+-            if (favorites.contains(tracks[i].uri, tracks[i].trackId)) screen.favorites.push_back(i);
++            if (favorites.contains(tracks[i].uri, tracks[i].trackId)) {
++                screen.favorites.push_back(i);
++                screen.favoriteUris.insert(tracks[i].uri);
++            }
+     }
+     void closeOverlay() {
+         if (screen.overlay.kind == OverlayKind::Name) SDL_StopTextInput();
+@@ -1362,7 +1380,7 @@
+         Blank blank(opts.backlight, opts.screenTool);
+         PlayingFile playingFile(opts.playingFile);
+         app.screen.canBlank = blank.available();
+-        Hold hold;
++        Hold hold, holdY;
+         Repeat repeat;
+         auto dispatch = [&](SDL_Event event) {
+             repeat.stop(event);
+@@ -1408,9 +1426,14 @@
+             // The button that goes back.
+             const Uint8 back = app.screen.swapAB ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B;
+             const bool waits = hold.take(event, back, pressed);
+-            const bool dirty = pressed && app.event(hold.press());
++            bool dirty = pressed && app.event(hold.press());
++            // On Now Playing holding Y marks the song, elsewhere Y acts at once.
++            bool shortY = false;
++            const bool waitsY = (event.type != SDL_CONTROLLERBUTTONDOWN || app.onPlaying()) &&
++                                holdY.take(event, SDL_CONTROLLER_BUTTON_Y, shortY);
++            if (shortY && app.onPlaying()) dirty = app.event(holdY.press()) || dirty;
+             repeat.start(event);
+-            return waits && !pressed ? false : app.event(event) || dirty;
++            return (waits && !pressed) || waitsY ? dirty : app.event(event) || dirty;
+         };
+         bool deferredFrame = false;
+         auto nextPanelSample = Clock::time_point::min();
+@@ -1469,6 +1492,10 @@
+                 app.showPlaying();
+                 dirty = true;
+             }
++            if (holdY.due() && app.screen.active && app.onPlaying()) {
++                app.togglePlayingFavorite();
++                dirty = true;
++            }
+             dirty = app.poll() || dirty;
+             playingFile.set(app.playback.connected && app.playback.playing);
+             if (panel.poll()) {
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -47,7 +47,7 @@
+         {" 決定   L/R 画面", " Select   L/R Page"},
+         {"   L2/R2 曲送り   X 停止", "   L2/R2 Track   X Stop"},
+         {"   Y レイアウト", "   Y Layout"},
+-        {"   SELECT長押し 消灯", "   Hold SELECT: Blank"},
++        {"   Y長押し お気に入り", "   Hold Y: Favorite"},
+         {" 再生   Y 操作メニュー   ← 上へ   → 下へ   X 停止", " Play   Y Menu   ← Move up   → Move down   X Stop"},
+         {" 決定   ", " Select   "},
+         {" 戻る   L/R 画面", " Back   L/R Page"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -58,6 +58,8 @@
+     }
+     return orDash(p.sourceFormat) + " · " + orDash(bits) + " / " + orDash(rate);
+ }
++constexpr int HeartIcon = 6;
++constexpr SDL_Color heartColor{244, 112, 136, 255};
+ // The place of the current song in the queue, and the number of songs there. Nothing for a song
+ // chosen from the list of all songs.
+ std::string placeText(const Playback& p) {
+@@ -261,6 +263,10 @@
+                                line(u, v, 16, 3, 21, 5) || line(u, v, 16, 20, 21, 18);
+         if (glyph == 4) return line(u, v, 4, 8, 20, 8) || line(u, v, 20, 8, 16, 4) ||
+                                line(u, v, 4, 16, 20, 16) || line(u, v, 4, 16, 8, 20);
++        if (glyph == HeartIcon) {
++            const double x = (u - 12) / 8.5, y = (12.5 - v) / 8.5, round = x * x + y * y - 1;
++            return round * round * round <= x * x * y * y * y;
++        }
+         return bar(u, v, 5, 3, 5, 18) || bar(u, v, 14, 3, 5, 18);
+     };
+     constexpr int samples = 4;
+@@ -351,8 +357,10 @@
+          "  " + confirmButton(s) + tr(" 確定 / ") + backButton(s) + tr(" 取消") : ""),
+          86, railY - 52, 800, Tiny, textColor);
+     text(p.duration ? clockText(p.duration) : "—", 1400, railY - 52, 110, Tiny, muted);
+-    if (const std::string place = placeText(p); !place.empty())
+-        text(place, rail.x + (rail.w - measure(place, Tiny)) / 2, railY - 52, 500, Tiny, muted);
++    const std::string place = placeText(p);
++    const int placeX = rail.x + (rail.w - measure(place, Tiny)) / 2;
++    if (!place.empty()) text(place, placeX, railY - 52, 500, Tiny, muted);
++    if (s.favoriteUris.count(p.song.uri)) icon(HeartIcon, place.empty() ? placeX - 12 : placeX - 40, railY - 45, heartColor);
+     const std::array<std::string, 5> controls{tr("前曲"), p.playing ? tr("一時停止") : tr("再生"),
+         tr("次曲"), p.shuffle ? tr("シャッフル ON") : tr("シャッフル OFF"),
+         p.repeat ? tr("リピート ON") : tr("リピート OFF")};
+@@ -395,8 +403,12 @@
+          "  " + confirmButton(s) + tr(" 確定 / ") + backButton(s) + tr(" 取消") : ""), left + 6, timeY, span - 100, Tiny, textColor);
+     text(total, left + span - 6 - measure(total, Tiny), timeY, 100, Tiny, muted);
+     // While a position is chosen, the hint beside the time needs the room.
+-    if (const std::string place = placeText(p); !place.empty() && s.seekPreview < 0)
+-        text(place, left + (span - measure(place, Tiny)) / 2, timeY, span / 2, Tiny, muted);
++    if (s.seekPreview < 0) {
++        const std::string place = placeText(p);
++        const int placeX = left + (span - measure(place, Tiny)) / 2;
++        if (!place.empty()) text(place, placeX, timeY, span / 2, Tiny, muted);
++        if (s.favoriteUris.count(p.song.uri)) icon(HeartIcon, place.empty() ? placeX - 12 : placeX - 32, timeY + 1, heartColor);
++    }
+     const SDL_Rect rail{left + 6, railY, span - 12, 8};
+     box(rail, lineColor);
+     box({rail.x, rail.y, static_cast<int>(rail.w * position), rail.h}, accent);
+@@ -469,7 +481,7 @@
+         if (s.focus == i) outline(r, accent);
+         int x = r.x + (small_ ? 16 : 39);
+         int width = small_ ? span - 28 : 1370;
+-        std::string label, note;
++        std::string label, note, uri;
+         if (s.page == Page::Settings) {
+             if (s.chooseReplayGain) {
+                 const std::array<std::string, 4> modes{"off", "track", "album", "auto"};
+@@ -495,6 +507,7 @@
+             const auto& song = p.queue[i];
+             label = song.title;
+             note = song.artist;
++            uri = song.uri;
+             if (song.id == p.song.id) {
+                 if (small_) {
+                     box({r.x + 6, r.y + 12, 4, 36}, accent);
+@@ -509,7 +522,7 @@
+         } else if (s.category < 0) label = tr(categories[i]);
+         else if (s.category == Playlists) {
+             if (s.playlist.empty()) label = p.playlists[i];
+-            else { label = p.playlistSongs[i].title; note = orDash(p.playlistSongs[i].artist) + " · " + p.playlistSongs[i].uri; }
++            else { uri = p.playlistSongs[i].uri; label = p.playlistSongs[i].title; note = orDash(p.playlistSongs[i].artist) + " · " + p.playlistSongs[i].uri; }
+         }
+         else if (s.simulated) {
+             label = demo[i].title;
+@@ -541,8 +554,15 @@
+             }
+         } else if (const auto* track = libraryTrack(s, i)) {
+             label = track->title;
++            if (s.category != Favorites) uri = track->uri;
+             note = orDash(track->artist) + " · " + track->uri;
+         }
++        if (!uri.empty() && s.favoriteUris.count(uri)) {
++            // In the queue the word for the current song is at the right end.
++            const int end = small_ ? x + width + (width < span - 28 ? 0 : 12) : 1530;
++            icon(HeartIcon, end - 30, r.y + (r.h - 24) / 2, heartColor);
++            if (small_) width = end - 38 - x;
++        }
+         text(label, x, r.y + (!small_ ? 8 : note.empty() ? 12 : 0), width, Body, textColor);
+         text(note, x, r.y + (small_ ? 32 : 58), width, Tiny, muted);
+     }
+@@ -591,7 +611,7 @@
+     std::string hint;
+     if (s.page == Page::Playing)
+         hint = confirm + tr(" 決定   L/R 画面") + (s.simulated ? "" : tr("   L2/R2 曲送り   X 停止")) + tr("   Y レイアウト") +
+-               (s.canBlank ? tr("   SELECT長押し 消灯") : "");
++               (s.simulated ? "" : tr("   Y長押し お気に入り"));
+     else if (s.page == Page::Queue)
+         hint = confirm + tr(" 再生   Y 操作メニュー   ← 上へ   → 下へ   X 停止");
+     else hint = confirm + tr(" 決定   ") + back + tr(" 戻る   L/R 画面") +
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -8,6 +8,7 @@
+ #include <array>
+ #include <memory>
+ #include <string>
++#include <unordered_set>
+ #include <vector>
+ 
+ enum class Page { Playing, Library, Queue, Settings };
+@@ -41,6 +42,7 @@
+     LibraryState library;
+     OutputState output;
+     std::vector<std::size_t> matches, favorites;
++    std::unordered_set<std::string> favoriteUris;  // The same songs, for lists that know only the file.
+     std::unordered_map<std::string, Surface> covers;
+ };
+ 

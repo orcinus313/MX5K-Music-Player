@@ -405,6 +405,38 @@ def browse(names):
     wait_for(lambda: status()["state"] == "stop", "end after each favorite once", 5)
     mpd("random 0")
     passed("favorites are shuffled from the chosen one")
+
+    # Holding Y on Now Playing marks the song and leaves the layout alone.
+    def stored():
+        return len((CONF / "favorites").read_text().splitlines()) - 1
+
+    def hold_y():
+        pad("+y")
+        time.sleep(1)
+        pad("-y")
+
+    layout = CONF / "layout"
+    mpd("play 0")
+    mpd("pause 1")
+    time.sleep(1)
+    before = layout.read_text() if layout.exists() else ""
+    assert stored() == 2
+    screenshot("33-favorite-playing")
+    hold_y()
+    assert stored() == 1
+    screenshot("34-favorite-removed")
+    hold_y()
+    assert stored() == 2 and before == (layout.read_text() if layout.exists() else "")
+    press("y")
+    wait_for(lambda: layout.exists() and layout.read_text() == "layout=top\n", "layout by a short press", 5)
+    screenshot("35-favorite-playing-top")
+    press("y")
+    wait_for(lambda: layout.read_text() == "layout=left\n", "layout back", 5)
+    press("rightshoulder", "b", *["dpup"] * 8, "a")
+    screenshot("36-favorites-in-all-songs")
+    press("rightshoulder")
+    screenshot("37-favorites-in-queue")
+    passed("holding Y on Now Playing marks a favorite")
     pad("+back", "+start")
     assert_clean(process, "browse")
     for folder in ("00a", "00b"):

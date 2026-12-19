@@ -31,10 +31,13 @@ Buttons are named as printed on the device.
 | START | Play / pause |
 | X | Stop |
 | Y | Menu (on Now Playing, switch the layout) |
+| Hold Y on Now Playing (about 0.5 s) | Add the playing song to the favorites, or remove it |
 | Hold SELECT (about 1 s) | Turn off only the screen; the music goes on |
 | SELECT + START | Quit (hold SELECT and press START) |
 
 "Track 3 / 12" on Now Playing means the third of the 12 songs in the queue. It is not shown for a song chosen under "All Songs".
+
+A heart marks the favorites: in the time row of Now Playing, and at the right of the songs in lists and the queue.
 
 Confirm and Back can be swapped with "Swap A/B Buttons" (A/Bボタンの入れ替え) in Settings. The change takes effect at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing.
 
