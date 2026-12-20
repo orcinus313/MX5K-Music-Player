@@ -41,10 +41,17 @@ Buttons are named as printed on the device.
 | Hold Back (about 0.5 s) | Go to Now Playing from any screen. A short press acts when you let go |
 | START | Play / pause |
 | X | Stop |
-| Y | Menu (on Now Playing, switch the layout) |
+| Y | Menu (in Library and Queue) |
+| Up or down while holding Y, in the queue or inside a playlist | Move the chosen song. The new order is saved when you let go of Y |
 | Hold Y on Now Playing (about 0.5 s) | Add the playing song to the favorites, or remove it |
 | Hold SELECT (about 1 s) | Turn off only the screen; the music goes on |
 | SELECT + START | Quit (hold SELECT and press START) |
+
+Confirm on a song in Library plays it and goes to Now Playing. Press R to return to the list. To play a song and stay in the list, press Y and choose "Play".
+
+To change the order of the queue or of a playlist, hold Y and press up or down. Keep up or down pressed to move further. Sorting a playlist does not change songs that are already in the queue. While shuffle is on, moving songs in the queue does not change the order in which they are played.
+
+The layout of Now Playing (artwork on the left or on top) can be changed with "Layout" (画面設定) in Settings.
 
 "Track 3 / 12" on Now Playing means the third of the 12 songs in the queue. It is not shown for a song chosen under "All Songs".
 

@@ -224,13 +224,13 @@ def album_playback(names):
     passed("START after the end plays the album from its first song")
 
     mpd("repeat 1")
-    press("dpdown", "a")
+    press("rightshoulder", "dpdown", "a")
     assert played(count=3) == [3, 0, 1]
     assert status()["playlist"] == version, "the same album must not be queued again"
     mpd("repeat 0")
     passed("repeat goes round within the album")
 
-    press("dpup", "dpup", "y", "a")  # Second song, from its menu.
+    press("rightshoulder", "dpup", "dpup", "y", "a")  # Second song, from its menu, which leaves Library open.
     assert played() == [1, 2, 3]
     mpd("random 1")
     press("a")
@@ -239,7 +239,7 @@ def album_playback(names):
     mpd("random 0")
     passed("song menu and shuffle stay within the album")
 
-    press("b", "dpdown", "dpdown", "a", "a")
+    press("rightshoulder", "b", "dpdown", "dpdown", "a", "a")
     wait_for(lambda: status()["state"] == "play", "other album")
     assert queue() == ["盤A/01.flac"], queue()
     passed("another album replaces the queue")
@@ -276,15 +276,15 @@ def browse(names):
     press("dpdown", "a")
     started(first, 1)
     assert played() == [1, 2, 3]
-    press("b", "dpdown", "a", "a")
+    press("rightshoulder", "b", "dpdown", "a", "a")
     started(second, 0)
     passed("a folder plays on by track number, or by file name")
 
-    press("b", "b", "dpup", "a", "a")
+    press("rightshoulder", "b", "b", "dpup", "a", "a")
     screenshot("18-genre")
     press("dpdown", "a")
     started(first[:3] + second, 1)
-    press("b", "y")
+    press("rightshoulder", "b", "y")
     screenshot("19-genre-menu")
     press("b")
     passed("a genre plays on, album by album")
@@ -303,12 +303,12 @@ def browse(names):
     press("a")
     started([second[0]], 0)  # In place of the songs of the artist.
     # Hiragana is followed by one set of letters, and ZE finds Zebra.
-    press("b", "a", "y", "dpright", "dpright", "dpright", "dpright", "a", "dpdown", "dpdown", *["dpleft"] * 3)
+    press("rightshoulder", "b", "a", "y", "dpright", "dpright", "dpright", "dpright", "a", "dpdown", "dpdown", *["dpleft"] * 3)
     screenshot("21-search-letters")
     press("b", "a", "y", *["dpdown"] * 2, "dpright", "a", *["dpup"] * 2, *["dpright"] * 3, "a", "start", "a")
     started([second[1]], 0)
     passed("a found song becomes the whole queue")
-    press("y")
+    press("rightshoulder", "y")
     screenshot("23-search-menu")
     press("dpdown", "a")
     started(second, 0)
@@ -347,13 +347,8 @@ def browse(names):
     chosen = status("currentsong")["file"]
     assert queue() == second + [chosen] and status()["song"] == "3", (queue(), status())
     marked(chosen)
-    press("leftshoulder")
     time.sleep(1)
     screenshot("27-all-songs-left")
-    press("y")
-    time.sleep(1)
-    screenshot("27-all-songs-top")
-    press("y")
     passed("a song from all songs joins the queue")
 
     pad("+back", "+start")
@@ -376,7 +371,7 @@ def browse(names):
     assert queue() == second + [chosen], queue()
     marked(chosen)
     # Found by the search instead, it becomes the whole queue: covered above.
-    press("rightshoulder", "a", "start")
+    press("rightshoulder", "rightshoulder", "a", "start")
     marked("")
     passed("other songs of the queue show their place")
 
@@ -408,7 +403,7 @@ def browse(names):
     mpd("random 0")
     passed("favorites are shuffled from the chosen one")
 
-    # Holding Y on Now Playing marks the song and leaves the layout alone.
+    # Holding Y on Now Playing marks the song. A short press does nothing.
     def stored():
         return len((CONF / "favorites").read_text().splitlines()) - 1
 
@@ -429,10 +424,13 @@ def browse(names):
     screenshot("34-favorite-removed")
     hold_y()
     assert stored() == 2 and before == (layout.read_text() if layout.exists() else "")
-    press("y")
-    wait_for(lambda: layout.exists() and layout.read_text() == "layout=top\n", "layout by a short press", 5)
+    press("y", "y", "y")
+    time.sleep(1)
+    assert stored() == 2 and before == (layout.read_text() if layout.exists() else "")
+    press("leftshoulder", *["dpdown"] * 3, "a", "dpdown", "a", "rightshoulder")
+    wait_for(lambda: layout.exists() and layout.read_text() == "layout=top\n", "layout from Settings", 5)
     screenshot("35-favorite-playing-top")
-    press("y")
+    press("leftshoulder", "a", "dpup", "a", "rightshoulder")
     wait_for(lambda: layout.read_text() == "layout=left\n", "layout back", 5)
     press("rightshoulder", "b", *["dpup"] * 8, "a")
     screenshot("36-favorites-in-all-songs")
@@ -490,6 +488,170 @@ def browse(names):
     press("a")
     repeats("0", "0")
     passed("repeating one song outlives a restart, and is turned off")
+
+    # A chosen song shows Now Playing, where confirming again pauses. In a list it would play on.
+    songs = ["盤A/01.flac", "盤B/01.flac"]
+    mpd("clear")
+    for uri in songs:
+        mpd(f'add "{uri}"')
+    mpd('save "曲順"')
+
+    def playing(uri, state="play"):
+        wait_for(lambda: (status()["state"], status("currentsong").get("file")) == (state, uri), f"{state} {uri}", 5)
+
+    time.sleep(2)  # The player reads the names of the playlists.
+    press(*["dpleft"] * 3)  # Now Playing keeps its chosen button: from repeat back to play.
+    press("rightshoulder", *["dpdown"] * 8, "a", "a")
+    time.sleep(1)
+    press("dpdown", "a")
+    playing(songs[1])
+    screenshot("41-playlist-song-chosen")
+    press("a")
+    playing(songs[1], "pause")
+    press("rightshoulder", "y", "a")
+    playing(songs[1])
+    screenshot("42-playlist-song-from-menu")
+    press("dpup", "a")
+    playing(songs[0])
+    mpd("stop")
+    # The same in the list of all songs.
+    press("rightshoulder", "b", "b", *["dpup"] * 7, "a", "a")
+    wait_for(lambda: status()["state"] == "play", "a song of all songs", 5)
+    press("a")
+    wait_for(lambda: status()["state"] == "pause", "pause on Now Playing", 5)
+    mpd("stop")
+    press("rightshoulder", "y", "a")
+    wait_for(lambda: status()["state"] == "play", "a song from its menu", 5)
+    screenshot("43-song-from-menu")
+    mpd("stop")
+    press("a")
+    wait_for(lambda: status()["state"] == "play", "the song again", 5)
+    screenshot("44-song-chosen")
+    mpd('rm "曲順"')
+    passed("a chosen song shows Now Playing, one played from its menu does not")
+
+    # Y held with up and down moves a song. It is stored when Y is let go.
+    def ordered(expected, rows):
+        wait_for(lambda: rows() == expected, f"order {expected}", 5)
+
+    def moved(order, start, end):
+        order = list(order)
+        order.insert(end, order.pop(start))
+        return order
+
+    def move(*steps):
+        pad("+y")
+        press(*steps)
+        pad("-y")
+
+    order = first + ["盤A/01.flac", "盤B/01.flac"]
+    mpd("clear")
+    for uri in order:
+        mpd(f'add "{uri}"')
+    mpd("play 5")
+    time.sleep(1)
+    press("rightshoulder", "rightshoulder", *["dpup"] * 12)
+    pad("+y")
+    press("dpdown", "dpdown")
+    screenshot("45-queue-moving")
+    assert queue() == order, "stored before Y was let go"
+    pad("-y")
+    order = moved(order, 0, 2)
+    ordered(order, queue)
+    time.sleep(0.5)
+    screenshot("46-queue-moved")
+    playing("盤B/01.flac")
+    # The song that plays is moved without a break.
+    press(*["dpdown"] * 12)
+    before = float(status()["elapsed"])
+    move("dpup")
+    order = moved(order, 5, 4)
+    ordered(order, queue)
+    playing("盤B/01.flac")
+    assert float(status()["elapsed"]) > before and status()["song"] == "4", status()
+    mpd("pause 1")
+    # Holding up runs to the first row, and the next move takes the same song.
+    pad("+y")
+    pad("+dpup")
+    time.sleep(1.5)
+    pad("-dpup")
+    pad("-y")
+    order = moved(order, 4, 0)
+    ordered(order, queue)
+    move("dpdown")
+    order = moved(order, 0, 1)
+    ordered(order, queue)
+    # Letting go of Y first must not go on through the list.
+    pad("+y")
+    pad("+dpdown")
+    pad("-y")
+    time.sleep(1.5)
+    pad("-dpdown")
+    wait_for(lambda: queue() != order, "a move that ends with Y", 5)
+    time.sleep(0.5)
+    at_row = queue().index("盤B/01.flac")
+    order = moved(order, 1, at_row)
+    assert queue() == order, (queue(), order)
+    press("a")
+    playing("盤B/01.flac")
+    mpd("pause 1")
+    # There and back, beyond the ends and left and right change nothing.
+    version = status()["playlist"]
+    move("dpdown", "dpup")
+    press(*["dpup"] * 12)
+    move("dpup")
+    press("dpright", "dpright", "dpleft")
+    time.sleep(0.5)
+    assert status()["playlist"] == version and queue() == order
+    # Y alone still opens the menu, pressed for long too.
+    press("dpdown", "y", "a")
+    playing(order[1])
+    mpd("pause 1")
+    pad("+y")
+    time.sleep(1)
+    pad("-y")
+    screenshot("47-queue-menu")
+    press("b")
+    # Another button ends the move and does its own work.
+    pad("+y")
+    press("dpup", "leftshoulder")
+    pad("-y")
+    order = moved(order, 1, 0)
+    ordered(order, queue)
+    passed("songs of the queue are moved with Y")
+
+    mpd('save "並べ替え"')
+    time.sleep(2)
+
+    def stored_list():
+        return [row.split("file: ", 1)[1] for row in mpd('listplaylist "並べ替え"') if row.startswith("file: ")]
+
+    # Library is open now, in the list of all songs.
+    press("b", *["dpdown"] * 7, "a", "a")
+    time.sleep(1)
+    move("dpdown", "dpdown", "dpdown")
+    saved = moved(order, 0, 3)
+    ordered(saved, stored_list)
+    move("dpup")
+    saved = moved(saved, 3, 2)
+    ordered(saved, stored_list)
+    pad("+y")
+    pad("+dpdown")
+    time.sleep(1.5)
+    pad("-dpdown")
+    pad("-y")
+    saved = moved(saved, 2, 5)
+    ordered(saved, stored_list)
+    time.sleep(0.5)
+    screenshot("48-playlist-moved")
+    assert queue() == order, "the queue keeps its order"
+    press("y")
+    screenshot("49-playlist-menu")
+    press("b", "a")
+    playing(saved[5])
+    mpd("stop")
+    mpd('rm "並べ替え"')
+    passed("songs of a playlist are moved with Y")
     pad("+back", "+start")
     assert_clean(process, "browse")
     for folder in ("00a", "00b"):
@@ -675,7 +837,6 @@ def scenarios():
     press("a")
     wait_for(lambda: status()["state"] == "play", "playback from the gamepad")
     assert wait_for(lambda: level() > 500, "audible output")
-    press("leftshoulder")
     time.sleep(1.5)
     screenshot("03-now-playing")
     passed("gamepad selection plays audible sound")
@@ -1127,7 +1288,7 @@ esac
     press("y")
     hold_b()
     page("12-held-b-in-menu", 0)
-    press("rightshoulder", *["dpup"] * 12, "a", "a", "b")
+    press("rightshoulder", *["dpup"] * 12, "dpdown", "dpdown", "a", "a", "b")
     page("13-short-b", 1)
     hold_b()
     page("14-held-b-in-library", 0)
@@ -1528,7 +1689,6 @@ def knulli():
     passed("knulli: the state of the device is written down")
 
     # Along the position left and right go on while held; among the buttons they do not.
-    press("leftshoulder")
     mpd("seekcur 0")
     press("dpup")
     pad("+dpright")
