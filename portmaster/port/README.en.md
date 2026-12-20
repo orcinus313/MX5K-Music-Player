@@ -51,13 +51,11 @@ Confirm on a song in Library plays it and goes to Now Playing. Press R to return
 
 To change the order of the queue or of a playlist, hold Y and press up or down. Keep up or down pressed to move further. Sorting a playlist does not change songs that are already in the queue. While shuffle is on, moving songs in the queue does not change the order in which they are played.
 
-The layout of Now Playing (artwork on the left or on top) can be changed with "Layout" (画面設定) in Settings.
-
 "Track 3 / 12" on Now Playing means the third of the 12 songs in the queue. It is not shown for a song chosen under "All Songs".
 
 A heart marks the favorites: in the time row of Now Playing, and at the right of the songs in lists and the queue.
 
-Confirm and Back can be swapped with "Swap A/B Buttons" (A/Bボタンの入れ替え) in Settings. The change takes effect at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing.
+A and B, and X and Y with them, can be swapped with "Swap A/B and X/Y Buttons" (A/B・X/Yボタンの入れ替え) in Settings. Confirm and Back, and Menu and Stop, change places at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing. Whatever the table above does with Y, such as marking favorites and moving songs, is done with X after the swap.
 
 When no button is pressed for a while, the screen turns off by itself. Each press of confirm on "Power" (電源管理) in Settings changes the time: 30 s, 1 min, 3 min, 5 min, never. The default is 1 minute.
 
@@ -121,7 +119,7 @@ Unplugging the DAC or quitting the player sets the port back to charging. If the
 
 ## Settings and log
 
-`mx5kmusic/conf/` holds the library index, queue, playlists, favorites, screen layout, the language, button and screen-off settings, the volume of each output, and small copies of the album art. If something does not work, look at `mx5kmusic/log.txt`. The log of the start before is kept in `log-old.txt`.
+`mx5kmusic/conf/` holds the library index, queue, playlists, favorites, the language, button and screen-off settings, the volume of each output, and small copies of the album art. If something does not work, look at `mx5kmusic/log.txt`. The log of the start before is kept in `log-old.txt`.
 
 On KNULLI the player writes the temperature, processor speed, charging state and the like to `mx5kmusic/health.txt` every 30 seconds, to find out why a device froze (`health-old.txt` is from the start before).
 

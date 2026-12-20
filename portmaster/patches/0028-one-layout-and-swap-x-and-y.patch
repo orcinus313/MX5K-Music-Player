@@ -1,0 +1,406 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -47,7 +47,7 @@
+     bool printedButtons = false;
+     std::string printedPads;
+     bool v37BacklightWake = false, updateLibrary = false, alsa = false;
+-    bool trace = false, fullscreen = false, top = false, software = false;
++    bool trace = false, fullscreen = false, software = false;
+ };
+ Options options(int argc, char** argv) {
+     Options o;
+@@ -101,7 +101,6 @@
+         else if (key == "--sound-root") o.soundRoot = value();
+         else if (key == "--trace") o.trace = true;
+         else if (key == "--fullscreen") o.fullscreen = true;
+-        else if (key == "--top-art") o.top = true;
+         else if (key == "--software") o.software = true;
+         else throw std::runtime_error("Unknown argument: " + key);
+     }
+@@ -206,8 +205,6 @@
+           artwork(640, options.music), thumbnails(112, options.music, options.thumbnailDir), favorites(options.favoriteFile),
+           replaygain(options.replaygainWorker, options.music, options.replaygainState, options.socket, options.trace) {
+         screen.simulated = !player;
+-        screen.topArt = initStep("layout-settings", [&] { return loadTopLayout(options.settings, options.top); });
+-        if (opts.trace) std::cout << "LAYOUT=" << (screen.topArt ? "top" : "left") << '\n';
+         loadChoices();
+         screen.canFindUsb = usbTool.available();
+         screen.keepsVolumes = soundWatch.keepsVolumes();
+@@ -313,9 +310,7 @@
+                     key != SDLK_DOWN && key != SDLK_F10) return false;
+             }
+         }
+-        Action action = inputAction(e);
+-        if (screen.swapAB && e.type == SDL_CONTROLLERBUTTONDOWN)
+-            action = action == Action::Confirm ? Action::Back : action == Action::Back ? Action::Confirm : action;
++        const Action action = inputAction(e);
+         if (action == Action::Quit) quitting = true;
+         if (action == Action::None || action == Action::Quit) return false;
+         const bool accepted = act(action);
+@@ -962,14 +957,7 @@
+                 screen.matches.push_back(i);
+         }
+     }
+-    void setLayout(bool top) {
+-        screen.topArt = top;
+-        screen.settingsNotice.clear();
+-        if (!opts.settings.empty() && !replaceFile(opts.settings, top ? "layout=top\n" : "layout=left\n"))
+-            screen.settingsNotice = "設定を保存できません";
+-        if (opts.trace) std::cout << "LAYOUT=" << (top ? "top" : "left") << '\n';
+-    }
+-    // Language and buttons, in a file of their own beside the layout.
++    // Language, buttons and what else Settings keeps.
+     void loadChoices() {
+         if (opts.settings.empty()) return;
+         std::ifstream file(opts.settings + ".ui");
+@@ -1136,7 +1124,7 @@
+                 screen.focus = 2;
+                 return true;
+             }
+-            if (!screen.chooseLayout && a == Action::Confirm && screen.focus == 1) {
++            if (a == Action::Confirm && screen.focus == 1) {
+                 if (playback.connected && !playback.replayGain.empty()) {
+                     screen.chooseReplayGain = true;
+                     const auto mode = std::find(gainModes.begin(), gainModes.end(), playback.replayGain);
+@@ -1144,12 +1132,6 @@
+                 }
+                 return true;
+             }
+-            if (screen.chooseLayout && (a == Action::Confirm || a == Action::Back)) {
+-                if (a == Action::Confirm) setLayout(screen.focus == 1);
+-                screen.chooseLayout = false;
+-                screen.focus = 3;
+-                return true;
+-            }
+             if (a == Action::Confirm && screen.focus == 0 && usbTool.available()) {
+                 if (usbTool.run("probe")) searchingUsb = true;
+                 screen.notice = "USB DACを探しています";
+@@ -1166,34 +1148,29 @@
+                 screen.focus = screen.headphoneBoost;
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 3) {
+-                screen.chooseLayout = true;
+-                screen.focus = screen.topArt ? 1 : 0;
+-                return true;
+-            }
+-            if (a == Action::Confirm && (screen.focus == 4 || screen.focus == 5)) {
+-                if (screen.focus == 4) screen.swapAB = !screen.swapAB;
++            if (a == Action::Confirm && (screen.focus == 3 || screen.focus == 4)) {
++                if (screen.focus == 3) screen.swapAB = !screen.swapAB;
+                 else englishText = !englishText;
+                 screen.notice.clear();
+                 saveChoices();
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 6 && screen.canBlank) {
++            if (a == Action::Confirm && screen.focus == 5 && screen.canBlank) {
+                 static const std::array<int, 5> waits{30, 60, 180, 300, 0};
+                 const auto at = std::find(waits.begin(), waits.end(), screen.screenOff);
+                 screen.screenOff = at == waits.end() || at + 1 == waits.end() ? waits[0] : *(at + 1);
+                 saveChoices();
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 7) {
++            if (a == Action::Confirm && screen.focus == 6) {
+                 request({Operation::Update});
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 8 && player) {
++            if (a == Action::Confirm && screen.focus == 7 && player) {
+                 openTransfer();
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 10) {
++            if (a == Action::Confirm && screen.focus == 9) {
+                 quitting = true;
+                 return true;
+             }
+@@ -1346,9 +1323,7 @@
+         artResult(app.opts.art[0], true);
+         const auto surface = app.art.surface;
+         check(surface->w > surface->h);
+-        screenshot("01-now-playing-left");
+-        app.screen.topArt = true;
+-        screenshot("02-now-playing-top");
++        screenshot("01-now-playing");
+         artResult(app.opts.art[1], true);
+         check(app.art.surface->w < app.art.surface->h);
+         artResult(app.opts.art[2], false);
+@@ -1564,9 +1539,7 @@
+                 }
+             }
+             bool pressed = false;
+-            // The button that goes back.
+-            const Uint8 back = app.screen.swapAB ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B;
+-            const bool waits = hold.take(event, back, pressed);
++            const bool waits = hold.take(event, SDL_CONTROLLER_BUTTON_B, pressed);
+             bool dirty = pressed && app.event(hold.press());
+             // On Now Playing only holding Y does something: it marks the song. Elsewhere Y acts at once.
+             bool shortY = false;
+@@ -1599,6 +1572,8 @@
+                 do {
+                     if (!triggers.translate(e)) continue;
+                     if (opts.printedButtons || fromPad(e, opts.printedPads)) namePrinted(e);
++                    // Chosen in Settings: A and B, X and Y change places for everything that follows.
++                    if (app.screen.swapAB) namePrinted(e);
+                     dirty = dispatch(e) || dirty;
+                     if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+                         lastActivity = Clock::time_point::min();
+--- a/src/storage.cpp
++++ b/src/storage.cpp
+@@ -2,7 +2,6 @@
+ 
+ #include <cerrno>
+ #include <filesystem>
+-#include <fstream>
+ #include <unistd.h>
+ 
+ bool replaceFile(const std::string& path, const std::string& contents) {
+@@ -23,12 +22,4 @@
+     unlink(tmp.c_str());
+     return false;
+ }
+-bool loadTopLayout(const std::string& path, bool fallback) {
+-    std::ifstream file(path);
+-    char buffer[64]{};
+-    file.getline(buffer, sizeof(buffer));
+-    if (!file || file.peek() != std::char_traits<char>::eof()) return fallback;
+-    const std::string row(buffer);
+-    return row == "layout=top" ? true : row == "layout=left" ? false : fallback;
+-}
+ 
+--- a/src/storage.hpp
++++ b/src/storage.hpp
+@@ -1,5 +1,4 @@
+ #pragma once
+ #include <string>
+ bool replaceFile(const std::string& path, const std::string& contents);
+-bool loadTopLayout(const std::string& path, bool fallback);
+ 
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -14,12 +14,9 @@
+         // Now Playing
+         {"アートなし", "No artwork"},
+         {"再生キューを選択", "Nothing to play yet"},
+-        {"音源 ", "Source "},
+         {"音源  ", "Source  "},
+         {"MPD内部  ", "MPD  "},
+-        {"    MPD内部 ", "    MPD "},
+         {"出力レート（sink） ", "Output rate  "},
+-        {"    出力レート（sink） ", "    Output rate "},
+         {"前曲", "Previous"},
+         {"再生", "Play"},
+         {"一時停止", "Pause"},
+@@ -95,8 +92,7 @@
+         {"音声出力", "Audio Output"},
+         {"再生設定", "Playback"},
+         {"音量設定", "Volume"},
+-        {"画面設定", "Layout"},
+-        {"A/Bボタンの入れ替え", "Swap A/B Buttons"},
++        {"A/B・X/Yボタンの入れ替え", "Swap A/B and X/Y Buttons"},
+         {"電源管理", "Power"},
+         {"ライブラリ更新", "Update Library"},
+         {"システム情報", "System Information"},
+@@ -110,8 +106,6 @@
+         {"ヘッドホンだけに効きます。決定すると変わります", "For headphones only. Changes when you confirm"},
+         {"標準", "standard"},
+         {"音声チップの音量をアプリで調整", "The player turns the sound chip's volume"},
+-        {"上配置", "Artwork on top"},
+-        {"左配置", "Artwork on the left"},
+         {"自動消灯しない（決定で変更）", "Screen stays on (select to change)"},
+         {"自動消灯 ", "Screen off after "},
+         {"秒", " s"},
+@@ -120,7 +114,6 @@
+         {"本体の設定に従う", "Follows the system settings"},
+         {"決定で音楽フォルダを読み直す", "Select to scan the music folder again"},
+         {"SELECT + START でも終了", "SELECT + START also quits"},
+-        {"Now Playing の配置", "Now Playing Layout"},
+         {"MPD 適用中", "In use"},
+         {"選択済み", "Selected"},
+         {"設定を保存できません", "Cannot save the settings"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -16,8 +16,8 @@
+                     muted{171, 190, 208, 255}, accent{107, 219, 195, 255},
+                     focusedColor{36, 73, 78, 255}, lineColor{51, 71, 89, 255};
+ const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
+-const std::array<std::string, 11> settings{"音声出力", "再生設定", "音量設定", "画面設定",
+-                                          "A/Bボタンの入れ替え", "言語 / Language", "電源管理", "ライブラリ更新", "Wi-Fiで曲を転送", "システム情報", "アプリを終了"};
++const std::array<std::string, 10> settings{"音声出力", "再生設定", "音量設定",
++                                          "A/B・X/Yボタンの入れ替え", "言語 / Language", "電源管理", "ライブラリ更新", "Wi-Fiで曲を転送", "システム情報", "アプリを終了"};
+ const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
+     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
+ const std::array<Song, 4> libraryDemo{{
+@@ -27,6 +27,11 @@
+     {33, "ミックス　１ｓｔ／half-width 123", "GKD-DAP", "合成音の試作", ""},
+     {34, "「雨のあと」〜青空へ〜", "ピアノとことば", "秋・冬", ""}
+ }};
++// The hints name X and Y as they are without the swap.
++std::string named(const Screen& s, std::string hint) {
++    if (s.swapAB) for (char& c : hint) c = c == 'X' ? 'Y' : c == 'Y' ? 'X' : c;
++    return hint;
++}
+ std::string clockText(unsigned seconds) {
+     char value[24];
+     std::snprintf(value, sizeof(value), "%u:%02u", seconds / 60, seconds % 60);
+@@ -145,7 +150,7 @@
+         return screen.library.catalog && screen.category == All ?
+             static_cast<int>(screen.library.catalog->tracks.size()) : 0;
+     case Page::Queue: return static_cast<int>(playback.queue.size());
+-    case Page::Settings: return screen.chooseReplayGain || screen.chooseBoost ? 4 : screen.chooseLayout ? 2 : static_cast<int>(settings.size());
++    case Page::Settings: return screen.chooseReplayGain || screen.chooseBoost ? 4 : static_cast<int>(settings.size());
+     }
+     return 0;
+ }
+@@ -335,25 +340,16 @@
+          area.y + area.h - (small_ ? 28 : 60), area.w - (small_ ? 16 : 60), Tiny, muted);
+ }
+ void View::playing(const Screen& s, const Playback& p, const Art& art) {
+-    const SDL_Rect region = s.topArt ? SDL_Rect{504, 206, 592, 592} : SDL_Rect{62, 205, 678, 678};
+-    artwork(region, art);
+-    const int x = s.topArt ? 62 : 805, y = s.topArt ? 816 : 240;
+-    const int w = s.topArt ? 1476 : 725;
+-    text(p.song.title.empty() ? tr("再生キューを選択") : p.song.title, x, y, w, Title, textColor,
+-         s.topArt ? 1 : 2);
+-    text(orDash(p.song.artist), x, y + (s.topArt ? 80 : 166), w, Label, accent);
+-    text(orDash(p.song.album), x, y + (s.topArt ? 138 : 232), w, Body, muted);
+-    if (!s.topArt) {
+-        text(tr("音源  ") + sourceText(p), x, 610, w, Tiny, textColor);
+-        text(tr("MPD内部  ") + orDash(p.decoded), x, 670, w, Tiny, muted);
+-        text(tr("出力レート（sink） ") + orDash(s.output.rate), x, 730, w, Tiny, muted);
+-    } else {
+-        text(tr("音源 ") + sourceText(p) + tr("    MPD内部 ") + orDash(p.decoded) + tr("    出力レート（sink） ") + orDash(s.output.rate),
+-             x, 1012, w, Tiny, muted);
+-    }
+-    const int railY = s.topArt ? 1130 : 1006;
+-    const int controlsY = s.topArt ? 1192 : 1076;
+-    if (!s.topArt) box({62, 928, 1476, 278}, panel);
++    artwork({62, 205, 678, 678}, art);
++    constexpr int x = 805, y = 240, w = 725;
++    text(p.song.title.empty() ? tr("再生キューを選択") : p.song.title, x, y, w, Title, textColor, 2);
++    text(orDash(p.song.artist), x, y + 166, w, Label, accent);
++    text(orDash(p.song.album), x, y + 232, w, Body, muted);
++    text(tr("音源  ") + sourceText(p), x, 610, w, Tiny, textColor);
++    text(tr("MPD内部  ") + orDash(p.decoded), x, 670, w, Tiny, muted);
++    text(tr("出力レート（sink） ") + orDash(s.output.rate), x, 730, w, Tiny, muted);
++    constexpr int railY = 1006, controlsY = 1076;
++    box({62, 928, 1476, 278}, panel);
+     const SDL_Rect rail{86, railY, 1428, 12};
+     box(rail, lineColor);
+     const unsigned shownTime = s.seekPreview >= 0 ? static_cast<unsigned>(s.seekPreview) : p.elapsed;
+@@ -380,28 +376,21 @@
+     int left = 12, span = width_ - 24;
+     // Where the controls fit beside the cover, it gets the whole height.
+     const int tall = height_ - top - 40;
+-    const bool beside = wide_ && !s.topArt && span - tall - 14 >= 480;
++    const bool beside = wide_ && span - tall - 14 >= 480;
+     const int controlsY = height_ - 100, railY = controlsY - 18, timeY = railY - 34;
+     const std::string title = p.song.title.empty() ? tr("再生キューを選択") : p.song.title;
+-    if (s.topArt) {
+-        const int size = timeY - top - 76, y = top + size + 2;
+-        artwork({(width_ - size) / 2, top, size, size}, art);
+-        text(title, left, y, span, Title, textColor);
+-        text(orDash(p.song.artist) + " · " + orDash(p.song.album), left, y + 43, span, Label, accent);
+-    } else {
+-        const int size = beside ? tall : std::min(timeY - top - 8, width_ * 42 / 100);
+-        artwork({left, top, size, size}, art);
+-        const int x = left + size + 14, w = width_ - left - x;
+-        text(title, x, top - 4, w, Title, textColor, 2);
+-        text(orDash(p.song.artist), x, top + 84, w, Label, accent);
+-        text(orDash(p.song.album), x, top + 116, w, Label, muted);
+-        text(tr("音源  ") + sourceText(p), x, top + 158, w, Tiny, textColor);
+-        text(tr("MPD内部  ") + orDash(p.decoded), x, top + 184, w, Tiny, muted);
+-        text(tr("出力レート（sink） ") + orDash(s.output.rate), x, top + 210, w, Tiny, muted);
+-        if (beside) {
+-            left = x;
+-            span = w;
+-        }
++    const int size = beside ? tall : std::min(timeY - top - 8, width_ * 42 / 100);
++    artwork({left, top, size, size}, art);
++    const int x = left + size + 14, w = width_ - left - x;
++    text(title, x, top - 4, w, Title, textColor, 2);
++    text(orDash(p.song.artist), x, top + 84, w, Label, accent);
++    text(orDash(p.song.album), x, top + 116, w, Label, muted);
++    text(tr("音源  ") + sourceText(p), x, top + 158, w, Tiny, textColor);
++    text(tr("MPD内部  ") + orDash(p.decoded), x, top + 184, w, Tiny, muted);
++    text(tr("出力レート（sink） ") + orDash(s.output.rate), x, top + 210, w, Tiny, muted);
++    if (beside) {
++        left = x;
++        span = w;
+     }
+     const unsigned shown = s.seekPreview >= 0 ? static_cast<unsigned>(s.seekPreview) : p.elapsed;
+     const double position = p.duration ? std::min(1.0, static_cast<double>(shown) / p.duration) : 0;
+@@ -461,7 +450,7 @@
+         header = tr("再生キュー");
+         detail = counted(p.queue.size(), Counted::Songs);
+     } else {
+-        header = s.chooseReplayGain ? "ReplayGain" : s.chooseBoost ? tr("最大音量設定") : s.chooseLayout ? tr("Now Playing の配置") : tr("設定");
++        header = s.chooseReplayGain ? "ReplayGain" : s.chooseBoost ? tr("最大音量設定") : tr("設定");
+         detail = s.chooseBoost ? tr("ヘッドホンだけに効きます。決定すると変わります") : tr(s.settingsNotice);
+     }
+     const int span = small_ ? width_ - 24 : 1476;
+@@ -497,16 +486,13 @@
+             } else if (s.chooseBoost) {
+                 label = i ? "+" + std::to_string(6 * i) + " dB" : tr("標準");
+                 if (s.headphoneBoost == i) note = tr("選択済み");
+-            } else if (s.chooseLayout) {
+-                label = i == 0 ? tr("左配置") : tr("上配置");
+-                if (s.topArt == (i == 1)) note = tr("選択済み");
+             } else {
+                 label = i == 2 && s.boosts ? tr("最大音量設定") : tr(settings[i]);
+-                const std::array<std::string, 11> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
++                const std::array<std::string, 10> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
+                    s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") :
+                    s.boosts ? tr("ヘッドホン ") + (s.headphoneBoost ? "+" + std::to_string(6 * s.headphoneBoost) + " dB" : tr("標準")) :
+-                   s.turnsChip ? tr("音声チップの音量をアプリで調整") : tr("読み取り専用"), s.topArt ? tr("上配置") : tr("左配置"),
+-                   confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る"), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
++                   s.turnsChip ? tr("音声チップの音量をアプリで調整") : tr("読み取り専用"),
++                   confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
+                    s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), tr("PCやスマホのブラウザーから送る"), "SDL2", tr("SELECT + START でも終了")};
+                 note = notes[i];
+             }
+@@ -624,6 +610,7 @@
+     else hint = confirm + tr(" 決定   ") + back + tr(" 戻る   L/R 画面") +
+                 (s.page == Page::Library ? tr("   Y 操作メニュー") : "") +
+                 (s.page == Page::Library && s.category == Playlists && !s.playlist.empty() ? tr("   Y+上下 曲順") : "");
++    hint = named(s, hint);
+     if (small_) {
+         // One line has to do: anything worth telling takes the place of the button hints.
+         const bool told = !s.notice.empty() || (!s.simulated && (!p.connected || !p.notice.empty()));
+@@ -759,7 +746,7 @@
+         text(name, key.x + std::max(2, (key.w - measure(name, Tiny)) / 2), key.y + (key.h - 26) / 2,
+              key.w, Tiny, textColor);
+     }
+-    text(confirm + tr(" 入力   ") + back + tr(" 取消   Y 文字種   START 決定"), left, hintY, span, Tiny, muted);
++    text(confirm + tr(" 入力   ") + back + named(s, tr(" 取消   Y 文字種   START 決定")), left, hintY, span, Tiny, muted);
+ }
+ void View::overlay(const Screen& s) {
+     const auto& o = s.overlay;
+@@ -801,5 +788,5 @@
+         if (o.focus == i) outline(key, accent);
+         text(tr(keys[i]), key.x + 14, key.y + 15, 78, Tiny, textColor);
+     }
+-    text(confirm + tr(" 入力   ") + back + tr(" 取消   Y 文字種   START 決定"), 174, 1194, 1190, Tiny, muted);
++    text(confirm + tr(" 入力   ") + back + named(s, tr(" 取消   Y 文字種   START 決定")), 174, 1194, 1190, Tiny, muted);
+ }
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -29,14 +29,13 @@
+ struct Screen {
+     Page page = Page::Playing;
+     int focus = 0, category = -1, seekPreview = -1;
+-    bool topArt = false, search = false, active = true, simulated = false, nativeLegends = false;
++    bool search = false, active = true, simulated = false, nativeLegends = false;
+     bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false, turnsChip = false, boosts = false, chooseBoost = false;
+-    bool swapAB = false;
++    bool swapAB = false;  // X and Y change places with them.
+     int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
+     int headphoneBoost = 0;  // Steps of 6 dB above the firmware's level for headphones.
+     bool fineVolume = true;  // The player's own volume steps, where the system has its volume file.
+     std::string query, composition, settingsNotice;
+-    bool chooseLayout = false;
+     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;
+     std::string playlist, notice;
+     Overlay overlay;

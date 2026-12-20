@@ -13,6 +13,7 @@ def main(size, language="ja"):
     port.install()
     (port.PORT / "conf").mkdir(exist_ok=True)
     (port.PORT / "conf/layout.ui").write_text(f"language={language}\n")
+    (port.PORT / "conf/layout").write_text("layout=top\n")  # From an older version; it has no effect.
     port.run("convert", "-size", "500x500", "gradient:teal-navy", port.WORK / "cover.jpg")
     names = ["風の記憶 — とても長い曲名の表示確認　ＪＰ ｶﾀｶﾅ / English", "Blue Hour", "雨のあと", "夜明け", "Interlude",
              "青空へ", "Night Train", "終曲"]
@@ -52,10 +53,7 @@ def main(size, language="ja"):
         port.mpd("single 1")
         port.time.sleep(1)
         shot("02-playing")
-        press("leftshoulder", *["dpdown"] * 3, "a", "dpdown", "a", "rightshoulder")
-        port.time.sleep(1)
-        shot("03-playing-top")
-        press("leftshoulder", "a", "dpup", "a", *["dpup"] * 3, "rightshoulder", "rightshoulder")
+        press("rightshoulder")
         shot("04-library")
         press("a")
         port.time.sleep(3)
@@ -80,11 +78,17 @@ def main(size, language="ja"):
         shot("11-queue-menu")
         press("b", "rightshoulder")
         shot("12-settings")
-        press(*["dpdown"] * 8, "a")
+        press(*["dpdown"] * 7, "a")
         port.time.sleep(1)
         shot("14-transfer")
         press("b", "dpdown", "dpdown")
         shot("13-settings-end")
+        press(*["dpup"] * 6, "a")
+        shot("15-settings-swapped")
+        press("leftshoulder")
+        shot("16-queue-swapped")
+        press("leftshoulder", "leftshoulder")
+        shot("17-playing-swapped")
         port.pad("+back", "+start")
         port.assert_clean(process, "screens-" + size)
     finally:

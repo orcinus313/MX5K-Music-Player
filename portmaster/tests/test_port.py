@@ -412,26 +412,19 @@ def browse(names):
         time.sleep(1)
         pad("-y")
 
-    layout = CONF / "layout"
     mpd("play 0")
     mpd("pause 1")
     time.sleep(1)
-    before = layout.read_text() if layout.exists() else ""
     assert stored() == 2
     screenshot("33-favorite-playing")
     hold_y()
     assert stored() == 1
     screenshot("34-favorite-removed")
     hold_y()
-    assert stored() == 2 and before == (layout.read_text() if layout.exists() else "")
+    assert stored() == 2
     press("y", "y", "y")
     time.sleep(1)
-    assert stored() == 2 and before == (layout.read_text() if layout.exists() else "")
-    press("leftshoulder", *["dpdown"] * 3, "a", "dpdown", "a", "rightshoulder")
-    wait_for(lambda: layout.exists() and layout.read_text() == "layout=top\n", "layout from Settings", 5)
-    screenshot("35-favorite-playing-top")
-    press("leftshoulder", "a", "dpup", "a", "rightshoulder")
-    wait_for(lambda: layout.read_text() == "layout=left\n", "layout back", 5)
+    assert stored() == 2
     press("rightshoulder", "b", *["dpup"] * 8, "a")
     screenshot("36-favorites-in-all-songs")
     press("rightshoulder")
@@ -879,7 +872,7 @@ def scenarios():
     passed("thumbnails are stored")
 
     # Settings > library update starts one update job.
-    press("rightshoulder", "rightshoulder", *["dpdown"] * 7)
+    press("rightshoulder", "rightshoulder", *["dpdown"] * 6)
     screenshot("05-settings")
     job = int(status("update")["updating_db"])
     wait_for(lambda: "updating_db" not in status(), "first update job")
@@ -909,8 +902,31 @@ def scenarios():
     pad("+a")
     time.sleep(1)
     pad("-a")
-    press("leftshoulder", "b")
+    # X and Y have changed places too: holding X marks the song, and Y stops it.
+    stored = CONF / "favorites"
+
+    def marked():
+        return stored.exists() and "盤B/01.flac".encode().hex() in stored.read_text()
+
+    mpd('add "盤B/01.flac"')
+    mpd("play")
+    wait_for(lambda: status()["state"] == "play", "playback before the swapped buttons")
+    time.sleep(1)
+    for state in (True, False):
+        assert marked() != state
+        pad("+x")
+        time.sleep(1)
+        pad("-x")
+        wait_for(lambda: marked() == state, f"favorite {state} with the swapped button", 5)
+    assert status()["state"] == "play"
+    screenshot("05-playing-swapped")
+    press("y")
+    wait_for(lambda: status()["state"] == "stop", "stop with the swapped button", 5)
+    press("leftshoulder", "leftshoulder", "x")
+    screenshot("05-queue-menu-swapped")
+    press("a", "rightshoulder", "b")
     chosen(0, "en")
+    mpd("clear")
     press("dpdown", "a")
     chosen(0, "ja")
     passed("language and swapped buttons from Settings")
@@ -994,7 +1010,7 @@ def scenarios():
     passed("leftover MPD is replaced")
 
     # Settings > last row leaves the app.
-    press("leftshoulder", *["dpdown"] * 10, "a")
+    press("leftshoulder", *["dpdown"] * 9, "a")
     assert_clean(process, "exit-settings")
 
     # A missing card keeps the library.
@@ -1003,7 +1019,7 @@ def scenarios():
     choices.write_text("swap-ab=1\nlanguage=en\nscreen-off=0\n")
     process = launch()
     screenshot("07-english")
-    press("leftshoulder", *["dpdown"] * 4, "b")
+    press("leftshoulder", *["dpdown"] * 3, "b")
     chosen(0, "en")
     press("dpdown", "a")
     chosen(0, "ja")
@@ -1945,7 +1961,7 @@ def transfer():
     (staging / "part").write_bytes(b"half")
     process = launch()
     assert refused(), "nothing listens before the screen is open"
-    press("leftshoulder", *["dpdown"] * 8)
+    press("leftshoulder", *["dpdown"] * 7)
     screenshot("50-transfer-row")
     press("a")
     wait_for(lambda: not refused(), "transfer server", 5)
@@ -2056,7 +2072,7 @@ def transfer():
     shutil.rmtree(MUSIC / "Transfer")
     MUSIC.rename(WORK / "away")
     process = launch()
-    press("leftshoulder", *["dpdown"] * 8, "a")
+    press("leftshoulder", *["dpdown"] * 7, "a")
     assert refused() and not MUSIC.exists()
     screenshot("57-transfer-no-folder")
     press("b")
