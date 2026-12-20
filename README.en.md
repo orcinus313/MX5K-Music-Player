@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). It only reads your music files and does not use the network.
+A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). It only reads your music files and never changes them. On a device with Wi-Fi, you can also send songs to it from the browser of a computer or phone; it uses the network only while that screen is open.
 
 ## Features
 

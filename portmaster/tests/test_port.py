@@ -5,6 +5,7 @@ copy; the launcher itself is the packaged file, unchanged.
 """
 import array
 import glob
+import http.client
 import math
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 import zipfile
 
 WORK = Path("/work")
@@ -831,7 +833,7 @@ def scenarios():
     passed("leftover MPD is replaced")
 
     # Settings > last row leaves the app.
-    press("leftshoulder", *["dpdown"] * 9, "a")
+    press("leftshoulder", *["dpdown"] * 10, "a")
     assert_clean(process, "exit-settings")
 
     # A missing card keeps the library.
@@ -1165,7 +1167,7 @@ esac
     press("rightshoulder")
     passed("plumos: system volume chosen in Settings")
 
-    # Holding down runs to the last row of Settings; library update is two above it.
+    # Holding down runs to the last row of Settings; library update is three above it.
     press("leftshoulder")
     for way in ("dpup", "dpdown"):
         pad("+" + way)
@@ -1174,7 +1176,7 @@ esac
     turned("16-held-down")
     job = int(status("update")["updating_db"])
     wait_for(lambda: "updating_db" not in status(), "update job")
-    press("dpup", "dpup", "a")
+    press("dpup", "dpup", "dpup", "a")
     wait_for(lambda: "updating_db" not in status(), "update job after holding down")
     assert int(status("update")["updating_db"]) == job + 2
     time.sleep(1)
@@ -1753,6 +1755,157 @@ set_setting() {{ sed -i "/^$1=/d" {stored}; echo "$1=$2" >> {stored}; }}
     passed("rocknix: buttons as in the system's menu")
 
 
+def transfer():
+    """Songs sent by a browser while the transfer screen is open."""
+    names = {p.relative_to(MUSIC).as_posix() for p in MUSIC.rglob("*") if p.is_file()}
+    os.environ["GKDMUSIC_TRANSFER_TEST"] = "0472@192.168.1.23"
+    staging = MUSIC / ".mx5kmusic-transfer"
+    song = (MUSIC / "盤A/01.flac").read_bytes()
+
+    def ask(method, path, body=None, token="", **headers):
+        link = http.client.HTTPConnection("127.0.0.1", 8080, timeout=20)
+        link.request(method, path, body, {"X-Token": token, **headers})
+        answer = link.getresponse()
+        text = answer.read().decode()
+        link.close()
+        return answer.status, text
+
+    def refused():
+        with socket.socket() as link:
+            return link.connect_ex(("127.0.0.1", 8080)) != 0
+
+    def where(path, n=1, of=1):
+        return f"/upload?path={urllib.parse.quote(path, safe='')}&n={n}&of={of}"
+
+    def found():
+        return {p.relative_to(MUSIC).as_posix() for p in MUSIC.rglob("*") if p.is_file()}
+
+    # What a transfer that ended with a flat battery has left.
+    staging.mkdir()
+    (staging / "part").write_bytes(b"half")
+    process = launch()
+    assert refused(), "nothing listens before the screen is open"
+    press("leftshoulder", *["dpdown"] * 8)
+    screenshot("50-transfer-row")
+    press("a")
+    wait_for(lambda: not refused(), "transfer server", 5)
+    assert not (staging / "part").exists()
+    screenshot("51-transfer-waiting")
+
+    code, page = ask("GET", "/")
+    assert code == 200 and "MX5K Music Player" in page and "0472" not in page
+    assert ask("PUT", where("a.flac"), song) == (403, "login")
+    assert ask("POST", "/check", "a.flac", "0" * 32) == (403, "login")
+    assert ask("POST", "/login", "0000") == (403, "wrong")
+    code, token = ask("POST", "/login", "0472")
+    assert code == 200 and len(token) == 32
+    assert ask("GET", "/../conf/layout", token=token)[0] == 404
+    time.sleep(0.5)
+    screenshot("52-transfer-connected")
+    passed("transfer: only with the number on the screen")
+
+    # Nothing leaves the music folder, and only songs and pictures come in.
+    answers = {"新/甲/01 曲.flac": "new", "盤A/01.flac": "exists", "../out.flac": "name", "/etc/x.flac": "name", "a//b.flac": "name",
+               "a/../../x.flac": "name", "a/.. /x.flac": "name", "..\\x.flac": "name", "._a.flac": "name", "run.sh": "type", "noend": "type",
+               "盤A/01.flac/x.flac": "name", "x" * 300 + ".flac": "name", "B.JPG": "new", "a:b?.mp3": "new"}
+    code, text = ask("POST", "/check", "\n".join(answers).encode(), token)
+    free, *words = text.split("\n")[:-1]
+    assert code == 200 and int(free) > 0 and words == list(answers.values()), (words, list(answers.values()))
+    for path, word in answers.items():
+        if word != "new":
+            assert ask("PUT", where(path), b"x", token) == (409, word), path
+    assert ask("PUT", where("empty.mp3"), b"", token) == (409, "empty")
+    assert found() == names and (MUSIC / "盤A/01.flac").read_bytes() == song
+    # Too much for the card, told before a byte of it was taken.
+    link = http.client.HTTPConnection("127.0.0.1", 8080, timeout=20)
+    link.putrequest("PUT", where("big.flac"))
+    link.putheader("X-Token", token)
+    link.putheader("Content-Length", str(int(free) * 4 + (1 << 40)))
+    link.endheaders()
+    assert link.getresponse().read() == b"space"
+    link.close()
+    passed("transfer: refuses other paths, other files and what is there")
+
+    version = status()["playlist"]
+    new = {"新/甲/01 曲.flac": song, "新/甲/cover.jpg": (WORK / "cover.jpg").read_bytes(), "Transfer/a:b?.flac": song}
+    for n, (path, data) in enumerate(new.items(), 1):
+        assert ask("PUT", where(path, n, len(new)), data, token, Expect="100-continue") == (200, "saved")
+    stored = {path.translate(str.maketrans(":?", "__")): data for path, data in new.items()}
+    assert found() == names | set(stored)
+    assert all((MUSIC / path).read_bytes() == data for path, data in stored.items())
+    assert ask("PUT", where("新/甲/01 曲.flac"), b"other", token) == (409, "exists")
+    songs = {path for path in stored if path.endswith(".flac")}
+    wait_for(lambda: files() == names | songs, "received songs in the library", 20)
+    assert status()["playlist"] == version
+    time.sleep(0.5)
+    screenshot("53-transfer-saved")
+    passed("transfer: songs arrive complete and join the library")
+
+    # One that is cut leaves nothing, and while it runs, leaving has to be confirmed.
+    def half(path):
+        link = socket.create_connection(("127.0.0.1", 8080))
+        link.sendall(f"PUT {where(path, 3, 12)} HTTP/1.1\r\nX-Token: {token}\r\nContent-Length: 20000000\r\n\r\n".encode() + bytes(9000000))
+        wait_for((staging / "part").exists, "part of a file", 5)
+        return link
+
+    link = half("切/れた.flac")
+    assert ask("PUT", where("x.flac"), song, token) == (409, "busy")
+    link.close()
+    wait_for(lambda: not (staging / "part").exists(), "end of the cut transfer", 5)
+    assert found() == names | set(stored) and not (MUSIC / "切").exists()
+    link = half("切/れた.flac")
+    time.sleep(1)
+    screenshot("54-transfer-running")
+    pad("+b")
+    time.sleep(1)
+    pad("-b")  # Holding the button, which elsewhere shows Now Playing, does nothing here.
+    press("b")
+    time.sleep(0.5)
+    screenshot("55-transfer-leave")
+    assert not refused() and (staging / "part").exists()
+    press("b")
+    wait_for(refused, "end of the server", 5)
+    link.close()
+    assert found() == names | set(stored) and not staging.exists() and not (MUSIC / "切").exists()
+    passed("transfer: a cut file leaves nothing")
+
+    # Open again: the old token is worthless, and wrong numbers come to an end.
+    press("a")
+    wait_for(lambda: not refused(), "transfer server again", 5)
+    assert ask("PUT", where("x.flac"), song, token) == (403, "login")
+    assert [ask("POST", "/login", "1111")[1] for _ in range(10)] == ["wrong"] * 9 + ["blocked"]
+    assert ask("POST", "/login", "0472") == (403, "blocked")
+    time.sleep(0.5)
+    screenshot("56-transfer-blocked")
+    # Silent connections do not keep the server from others, nor from closing.
+    idle = [socket.create_connection(("127.0.0.1", 8080)) for _ in range(5)]
+    assert ask("GET", "/")[0] == 200
+    press("b")
+    wait_for(refused, "end of the server with open connections", 5)
+    for one in idle:
+        one.close()
+    # SELECT and START leave the app from here too.
+    press("a")
+    wait_for(lambda: not refused(), "transfer server at the end", 5)
+    pad("+back", "+start")
+    assert_clean(process, "transfer-exit")
+    assert refused() and not staging.exists()
+    passed("transfer: wrong numbers come to an end")
+
+    shutil.rmtree(MUSIC / "新")
+    shutil.rmtree(MUSIC / "Transfer")
+    MUSIC.rename(WORK / "away")
+    process = launch()
+    press("leftshoulder", *["dpdown"] * 8, "a")
+    assert refused() and not MUSIC.exists()
+    screenshot("57-transfer-no-folder")
+    press("b")
+    pad("+back", "+start")
+    assert_clean(process, "transfer-no-folder")
+    (WORK / "away").rename(MUSIC)
+    del os.environ["GKDMUSIC_TRANSFER_TEST"]
+
+
 def assert_clean_knulli(process, label, remembered):
     """The launcher may have to wait for the system's programs; then nothing is left."""
     process.wait(timeout=30)
@@ -1761,7 +1914,7 @@ def assert_clean_knulli(process, label, remembered):
 
 
 # Each part starts from a new installation and can run by itself.
-PARTS = {"scenarios": scenarios, "browse": browsing, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
+PARTS = {"scenarios": scenarios, "browse": browsing, "transfer": transfer, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
 
 if __name__ == "__main__":
     main()

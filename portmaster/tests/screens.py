@@ -27,7 +27,8 @@ def main(size, language="ja"):
     port.LIGHT.write_text("0\n")
     os.environ.update(XDG_RUNTIME_DIR=str(port.XDG), XDG_DATA_HOME=str(port.WORK / "share"), DISPLAY=":99",
                       SDL_VIDEODRIVER="x11", PULSE_SERVER=f"unix:{port.XDG}/pulse/native",
-                      GKDMUSIC_BACKLIGHT_ROOT=str(port.LIGHT.parent.parent))
+                      GKDMUSIC_BACKLIGHT_ROOT=str(port.LIGHT.parent.parent),
+                      GKDMUSIC_TRANSFER_TEST="0472@192.168.100.123")
     os.makedirs(os.environ["HOME"], exist_ok=True)
     helpers = [
         subprocess.Popen(["Xvfb", ":99", "-screen", "0", size + "x24", "-noreset"], stderr=subprocess.DEVNULL),
@@ -79,7 +80,10 @@ def main(size, language="ja"):
         shot("11-queue-menu")
         press("b", "rightshoulder")
         shot("12-settings")
-        press(*["dpdown"] * 9)
+        press(*["dpdown"] * 8, "a")
+        port.time.sleep(1)
+        shot("14-transfer")
+        press("b", "dpdown", "dpdown")
         shot("13-settings-end")
         port.pad("+back", "+start")
         port.assert_clean(process, "screens-" + size)

@@ -2,7 +2,7 @@
 
 [日本語](README.md) | English
 
-A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick), and does not use the network. On small screens such as 640×480 it switches by itself to a layout with larger text, and on wide screens such as 1920×1080 to one that fills the screen.
+A local music player for the GKD 350H Ultra (1600×1440). The screens are in Japanese and English (switch with "言語 / Language" in Settings). It runs on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick), and uses the network only while "Receive Songs over Wi-Fi" is open in Settings. On small screens such as 640×480 it switches by itself to a layout with larger text, and on wide screens such as 1920×1080 to one that fills the screen.
 
 ## Installing
 
@@ -10,11 +10,22 @@ Put the ZIP, without unpacking it, in `roms/ports/autoinstall` and start PortMas
 
 If you used the earlier version, called GKD Music Player, install the new one and start it. The first start copies the library, queue, playlists, favorites and settings from `gkdmusic/conf` to `mx5kmusic/conf`. Once you have checked that it works, delete `GKD Music Player.sh` and the `gkdmusic` folder from `roms/ports`.
 
-Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them.
+Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them. On a device with Wi-Fi you can also send songs from the browser of a computer or phone (see "Sending songs over Wi-Fi" below).
 
 On plumOS and ZyperOS (GKD Pixel2), the music folder is `Music` at the top of the card. If `Music` holds no songs and `roms/music` (`Roms/music` on ZyperOS) does, that folder is used instead. If both hold songs, only `Music` is used. To install by hand, use `roms/ports` (`Roms/Ports` on ZyperOS).
 
 Formats: FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF.
+
+## Sending songs over Wi-Fi
+
+1. Connect the device to the same Wi-Fi as your computer or phone, in the settings of its system.
+2. Choose "Receive Songs over Wi-Fi" (Wi-Fiで曲を転送) in Settings. An address and a 4-digit number appear.
+3. Open the address (it looks like `http://192.168.1.23:8080`) in the browser of the computer or phone, and enter the number.
+4. Choose music files, or on a computer drop whole folders. When they have arrived, the songs join the library by themselves.
+
+Folders keep their structure inside the music folder. Files without a folder go into the folder `Transfer`. You can send songs in the formats above, and JPEG and PNG pictures. A file whose name is already there is skipped, never replaced. Characters that a card cannot store (`: ? * " < > | \`) become `_`.
+
+This works only while the transfer screen is open; the Back button ends it. If you close it while a file is arriving, nothing of that file is kept. The connection is not encrypted, so use it on a Wi-Fi that you trust, such as your own at home. After 10 wrong numbers it stops; open the screen again. The transfer goes on while the screen is dark, but breaks off when the device sleeps. It is handy for a few albums. For many songs, it is faster to put the card into your computer.
 
 ## Controls
 

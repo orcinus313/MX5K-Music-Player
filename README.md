@@ -2,7 +2,7 @@
 
 日本語 | [English](README.en.md)
 
-携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultra（1600×1440）向けに作り、PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。音楽ファイルを読むだけで、ネットワークは使いません。
+携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultra（1600×1440）向けに作り、PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。音楽ファイルを読むだけで、変更しません。Wi-Fiにつながる機種では、PCやスマホのブラウザーから曲を送ることもできます。ネットワークを使うのは、その画面を開いている間だけです。
 
 ## できること
 
