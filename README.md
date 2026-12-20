@@ -2,7 +2,9 @@
 
 日本語 | [English](README.en.md)
 
-携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultra（1600×1440）向けに作り、PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。音楽ファイルを読むだけで、変更しません。Wi-Fiにつながる機種では、PCやスマホのブラウザーから曲を送ることもできます。ネットワークを使うのは、その画面を開いている間だけです。
+携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultraを音楽再生専用機とするプロジェクトの副産物です。PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。Wi-Fiに接続できる機種では、PCやスマホのブラウザーから曲を転送することもできます。ネットワークを使うのは、その画面が表示されている間だけです。
+
+**注意：ファイルにタグをしっかりと入力している人向けです。**
 
 ## できること
 
@@ -31,7 +33,7 @@
 | GKD PIXEL 2・ZyperOS | 実機で再生、曲ごとのサンプリングレート、音量ボタン、ヘッドホンを抜いたときの一時停止、画面の消灯、終了を確認（再生画面の音量表示は「-」になります） |
 | TrimUI Brick（1024×768）・KNULLI Scarab | 実機で再生、曲ごとのサンプリングレート、ボタン、消灯、スリープからの復帰、ヘッドホンを抜いたときの一時停止、終了を確認 |
 | MANGMI AIR X・ROCKNIX | 実機で再生、ボタン、音量ボタン、16:9の画面、ヘッドホンを抜いたときの一時停止、消灯、終了を確認（出力はOSの制約で48 kHz固定） |
-| Powkiddy X55・ROCKNIX | 実機で再生、Wi-Fi転送、消灯（SELECTの長押しとタイマー）、終了を確認 |
+| Powkiddy X55・ROCKNIX | 実機で再生（1時間の連続再生を含む）、Wi-Fi転送、消灯（SELECTの長押しとタイマー）、スリープ、ヘッドホンの抜き差し、終了を確認 |
 | GKD 350H Ultra | 実機では未確認 |
 
 確認の詳しい記録は [portmaster/README.md](portmaster/README.md#検証の範囲) にあります。

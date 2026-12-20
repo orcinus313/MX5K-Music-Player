@@ -2,7 +2,9 @@
 
 [日本語](README.md) | English
 
-A local music player for handheld game consoles. It is made for the GKD 350H Ultra (1600×1440) and runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). It only reads your music files and never changes them. On a device with Wi-Fi, you can also send songs to it from the browser of a computer or phone; it uses the network only while that screen is open.
+A local music player for handheld game consoles. It is a by-product of a project to turn the GKD 350H Ultra into a dedicated music player. It runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). On a device that can connect to Wi-Fi, you can also transfer songs to it from the browser of a computer or phone; it uses the network only while that screen is shown.
+
+**Note: it is meant for people who keep the tags of their music files in good order.**
 
 ## Features
 
@@ -31,7 +33,7 @@ Installing and the controls are described in the user manual.
 | GKD PIXEL 2, ZyperOS | Playback, each song's own sample rate, volume buttons, pausing when headphones are unplugged, screen-off and quitting tested on the device (Now Playing shows "-" for the volume) |
 | TrimUI Brick (1024×768), KNULLI Scarab | Playback, each song's own sample rate, buttons, screen-off, waking from sleep, pausing when headphones are unplugged and quitting tested on the device |
 | MANGMI AIR X, ROCKNIX | Playback, buttons, volume buttons, the 16:9 screen, pausing when headphones are unplugged, screen-off and quitting tested on the device (the system fixes the output at 48 kHz) |
-| Powkiddy X55, ROCKNIX | Playback, Wi-Fi transfer, screen-off (holding SELECT and the timer) and quitting tested on the device |
+| Powkiddy X55, ROCKNIX | Playback (including one hour without a break), Wi-Fi transfer, screen-off (holding SELECT and the timer), sleep, plugging and unplugging headphones, and quitting tested on the device |
 | GKD 350H Ultra | Not yet tested on the device |
 
 The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).
