@@ -170,6 +170,23 @@ def screen_off():
     assert lit(), "SELECT wakes the screen too"
     passed("first press only wakes the screen")
 
+    # One button that is both SELECT and the hotkey, as ROCKNIX has it on the Powkiddy X55.
+    for both in (("back", "guide"), ("guide", "back")):
+        down, up = ["+" + name for name in both], ["-" + name for name in both]
+        pad(*down)
+        wait_for(lambda: not lit(), f"screen off with {both}")
+        pad(*up)
+        time.sleep(1)
+        assert not lit(), both
+        pad(*down)
+        time.sleep(1.5)
+        assert lit(), f"{both} wakes the screen and does not darken it again"
+        pad(*up)
+        pad(*down, *up)
+        time.sleep(1)
+        assert lit() and status()["state"] == "play", both
+    passed("SELECT that is also the hotkey")
+
     # The firmware lights the panel after a suspend; the next press is then an ordinary one.
     blank()
     pad("-back")
@@ -1034,7 +1051,7 @@ def scenarios():
     (CONF / "config.ini").write_bytes(f"# 設定\r\nMUSIC_DIR = {WORK}/別の 音楽  \r\n".encode())
     process = launch()
     assert files() == {"曲.flac"}, files()
-    pad("+back", "+start")
+    pad("+back", "+guide", "+start")
     assert_clean(process, "custom-music-folder")
     (CONF / "config.ini").unlink()
 
