@@ -437,6 +437,57 @@ def browse(names):
     press("rightshoulder")
     screenshot("37-favorites-in-queue")
     passed("holding Y on Now Playing marks a favorite")
+
+    # The repeat button goes from off to the queue, to the song, and to off again.
+    def repeat_button():
+        pad("+b")
+        time.sleep(1)
+        pad("-b")  # Now Playing, with its play button chosen.
+        press("dpright", "dpright", "dpright")
+
+    def repeats(repeat, single):
+        wait_for(lambda: (status()["repeat"], status()["single"]) == (repeat, single), f"repeat {repeat} {single}", 5)
+
+    def at(position):
+        wait_for(lambda: (status()["state"], status().get("song")) == ("play", position), f"song {position}", 5)
+
+    repeats("0", "0")
+    repeat_button()
+    press("a")
+    repeats("1", "0")
+    screenshot("38-repeat-queue")
+    press("a")
+    repeats("1", "1")
+    screenshot("39-repeat-one")
+    mpd("play 0")
+    for _ in range(2):
+        length = float(status()["duration"])
+        mpd(f"seekcur {length - 1.5}")
+        wait_for(lambda: float(status().get("elapsed", length)) < length - 1.6, "the song again", 10)
+        assert (status()["state"], status()["song"]) == ("play", "0"), status()
+    passed("one song is repeated")
+    press("righttrigger")
+    at("1")
+    repeats("1", "1")
+    press("righttrigger")  # Past the last song.
+    at("0")
+    press("lefttrigger")
+    at("1")
+    press("dpleft", "dpleft", "a")  # The button for the next song.
+    at("0")
+    repeats("1", "1")
+    passed("other songs can be chosen while one is repeated")
+
+    pad("+back", "+start")
+    assert_clean(process, "browse-repeat")
+    process = launch()
+    time.sleep(2)
+    repeats("1", "1")
+    repeat_button()
+    screenshot("40-repeat-one-restarted")
+    press("a")
+    repeats("0", "0")
+    passed("repeating one song outlives a restart, and is turned off")
     pad("+back", "+start")
     assert_clean(process, "browse")
     for folder in ("00a", "00b"):

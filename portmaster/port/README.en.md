@@ -49,6 +49,8 @@ When you choose a song in an album, the player plays from that song to the end o
 
 Under "All Songs" or "Favorites", press Y on a song and choose "Shuffle All Songs" or "Shuffle Favorites": every song of the list replaces the queue, shuffle is turned on, and playback starts with the chosen song. Shuffle stays on, so turn it off on Now Playing before you listen to an album in its order.
 
+Each press of confirm on the repeat button of Now Playing changes it: off, on (the whole queue), one (only the playing song). The icon shows a 1 for one song. L2 and R2 still go to the songs before and after it, and that song is then the one repeated.
+
 To keep the queue and add a song to it, press Y and choose "Add to End of Queue" or "Play Next".
 
 Songs in a folder are sorted by track number. A folder with songs that have no number, or share a number, is sorted by file name. Songs in a genre are grouped by album.
