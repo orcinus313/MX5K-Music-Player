@@ -123,6 +123,10 @@ Unplugging the DAC or quitting the player sets the port back to charging. If the
 
 On KNULLI the player writes the temperature, processor speed, charging state and the like to `mx5kmusic/health.txt` every 30 seconds, to find out why a device froze (`health-old.txt` is from the start before).
 
+## Use of AI
+
+This player is developed with AI assistants (such as Claude Code). The program, the launch script, the patches to MPD, the automatic tests and the manuals were written by AI as directed by the author. The author decides what is built and tests it on real devices. It has been tested on the devices in the table on the [project page](https://github.com/orcinus313/MX5K-Music-Player/blob/main/README.en.md) and on no others.
+
 ## Included software
 
 MX5K Music Player itself is under the MIT License.

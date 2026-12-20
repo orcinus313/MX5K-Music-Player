@@ -47,6 +47,10 @@ The ZIP is cross-built for arm64 in Ubuntu 22.04 under Docker. The steps, the li
 | `portmaster/` | The PortMaster edition: launcher, patches, build, tests and manuals |
 | `br2-external/`, `scripts/`, `docs/` | An earlier experiment with a dedicated microSD boot image (Buildroot). Overview in [docs/buildroot-phase4a.md](docs/buildroot-phase4a.md) (in Japanese) |
 
+## Use of AI
+
+This player is developed with AI assistants (such as Claude Code). The program, the launch script, the patches to MPD, the automatic tests and the manuals were written by AI as directed by the author. The author decides what is built and tests it on real devices. It has been tested on the devices in the table above and on no others.
+
 ## License
 
 This repository is under the [MIT License](LICENSE). Patches to other software follow that software's license (`portmaster/patches/mpd/` is GPL-2.0-or-later, the patches in `br2-external/package/gkd-rsgain/` are BSD-2-Clause). Files that state a license at the top follow it.

@@ -47,6 +47,10 @@
 | `portmaster/` | PortMaster版の一式。起動スクリプト、パッチ、ビルド、試験、説明書 |
 | `br2-external/`、`scripts/`、`docs/` | 以前に試していた、専用のmicroSD起動イメージ（Buildroot）。概要は [docs/buildroot-phase4a.md](docs/buildroot-phase4a.md) |
 
+## AIの使用について
+
+このアプリの開発にはAIアシスタント（Claude Codeなど）を使っています。プログラム、起動スクリプト、MPDへのパッチ、自動テスト、説明書は、作者の指示でAIが書いたものです。何を作るかの判断と実機での確認は、作者が行っています。動作を確認した機種は上の表のとおりで、ほかの機種では確認していません。
+
 ## ライセンス
 
 このリポジトリは [MITライセンス](LICENSE) です。ただし、ほかのソフトウェアへのパッチは、そのソフトウェアのライセンスに従います（`portmaster/patches/mpd/` はGPL-2.0-or-later、`br2-external/package/gkd-rsgain/` のパッチはBSD-2-Clause）。ファイルの先頭にライセンスを書いたものは、その記載に従います。
