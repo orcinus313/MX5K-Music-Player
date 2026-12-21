@@ -1,7 +1,7 @@
 # PortMaster版 実機確認の手順（GKD 350H Ultra・v37）
 
 対象のZIP: `portmaster/dist/mx5kmusic.zip`
-SHA-256: `3afdfd9ad1c069a64711d5bbe9847a3bfe0fd8caa37edd1c0f9351f4d2b68a6f`
+SHA-256: `86b25942a3fae42035281a070027d2d6552cfffe8cd310dfe99ecf133c743ffe`
 
 所要時間の目安は30〜40分。最初はアプリのフォルダに置いた数曲だけを使い、最後に本来の音楽フォルダへ切り替える。
 

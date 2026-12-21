@@ -101,7 +101,7 @@ KNULLI lowers the output by 18 dB when headphones are plugged in. If full volume
 
 Other programs are silent while the player is open. To listen with Bluetooth headphones, connect them before you start the player; the sound then goes through KNULLI's 48 kHz mixer, with KNULLI's volume. To use the mixer always, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`.
 
-On MustardOS (muOS) on the TrimUI Brick, the player uses the sound chip directly in the same way, with the same volume handling as on KNULLI, because through MustardOS's sound server (PipeWire) the sound can stop in the middle of a song. The starting volume follows MustardOS's volume, which the player leaves unchanged. Where the chip cannot be opened, and with Bluetooth, the sound goes through the sound server as before.
+On MustardOS (muOS) on the TrimUI Brick, the player uses the sound chip directly in the same way, with the same volume handling as on KNULLI, because through MustardOS's sound server (PipeWire) the sound can stop in the middle of a song. The starting volume follows MustardOS's volume, which the player leaves unchanged. Where the chip cannot be opened, and with Bluetooth, the sound goes through the sound server as before. Right after waking from sleep, MustardOS uses the chip for a while, so playback pauses; the player resumes by itself once the chip is free (about ten seconds). If it has not resumed after a minute, press play.
 
 KNULLI's power saving (dimming, muting and sleeping after a time without buttons) waits while music plays. The screen turns off after the time chosen under "Power". While paused or stopped, KNULLI's settings apply. The device may not go to sleep by itself after the music has ended, so press the power button when you are done.
 

@@ -35,7 +35,7 @@ Installing and the controls are described in the user manual.
 | TrimUI Brick (1024×768), KNULLI Scarab | Playback, each song's own sample rate, buttons, screen-off, waking from sleep, pausing when headphones are unplugged and quitting tested on the device |
 | MANGMI AIR X, ROCKNIX | Playback, buttons, volume buttons, the 16:9 screen, pausing when headphones are unplugged, screen-off and quitting tested on the device (the system fixes the output at 48 kHz) |
 | Powkiddy X55, ROCKNIX | Playback (including one hour without a break), Wi-Fi transfer, screen-off (holding SELECT and the timer), sleep, plugging and unplugging headphones, and quitting tested on the device |
-| TrimUI Brick, MustardOS | Playback, switching the music folder, buttons, plugging and unplugging headphones, and waking from sleep tested on the device. Screen-off is not available |
+| TrimUI Brick, MustardOS | Playback, switching the music folder, buttons, plugging and unplugging headphones, and waking from sleep (playback resumes by itself after about ten seconds) tested on the device. Screen-off is not available |
 | GKD 350H Ultra | Not yet tested on the device |
 
 The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).

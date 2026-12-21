@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <sys/timerfd.h>
 #include <time.h>
+#include <unistd.h>
 
 struct strict {
     snd_pcm_ioplug_t io;
@@ -47,6 +48,14 @@ static int prepare(snd_pcm_ioplug_t *io) {
     return 0;
 }
 
+/* A file beside the output: "lost" fails the device that is open, as after a sleep, and "busy"
+ * refuses to open, as when the sound server of the system holds the chip. */
+static int there(const char *what) {
+    char name[4096];
+    snprintf(name, sizeof name, "%s.%s", getenv("STRICT_PCM_FILE"), what);
+    return access(name, F_OK) == 0;
+}
+
 static snd_pcm_sframes_t pointer(snd_pcm_ioplug_t *io) {
     struct strict *s = io->private_data;
     uint64_t played = s->running ? (now() - s->start) * io->rate / 1000000000ull : 0;
@@ -58,6 +67,8 @@ static snd_pcm_sframes_t transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel_ar
                                   snd_pcm_uframes_t offset, snd_pcm_uframes_t size) {
     struct strict *s = io->private_data;
     const char *data = (const char *)areas[0].addr + (areas[0].first + areas[0].step * offset) / 8;
+    /* As on MustardOS after a sleep: "Streams pipe error". */
+    if (there("lost")) return -ESTRPIPE;
     fwrite(data, areas[0].step / 8, size, s->file);
     fflush(s->file);
     s->written += size;
@@ -89,10 +100,12 @@ static const snd_pcm_ioplug_callback_t callbacks = {
 SND_PCM_PLUGIN_DEFINE_FUNC(strict) {
     static const unsigned access[] = {SND_PCM_ACCESS_RW_INTERLEAVED, SND_PCM_ACCESS_MMAP_INTERLEAVED}, format[] = {SND_PCM_FORMAT_S16_LE, SND_PCM_FORMAT_S24_LE};
     const struct itimerspec tick = {{0, 10000000}, {0, 10000000}};
-    struct strict *s = calloc(1, sizeof *s);
+    struct strict *s;
     int err, mixer = 0, wide = 0;
     snd_config_t *option;
     (void)root;
+    if (there("busy")) return -EBUSY;
+    s = calloc(1, sizeof *s);
     if (snd_config_search(conf, "mixer", &option) >= 0) mixer = snd_config_get_bool(option) > 0;
     if (snd_config_search(conf, "wide", &option) >= 0) wide = snd_config_get_bool(option) > 0;
     s->file = fopen(getenv("STRICT_PCM_FILE"), "ab");

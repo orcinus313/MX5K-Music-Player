@@ -212,11 +212,15 @@ if [ -n "$CHIP" ]; then
   # The driver takes any rate without an error, but has a clock only for these.
   OUTPUT="type \"alsa\"
   device \"$CHIP\"
-  fallback_device \"default\"
   upper_24bit \"yes\"
   allowed_formats \"48000:*:2 44100:*:2 96000:*:2 192000:*:2 32000:*:2 24000:*:2 22050:*:2 16000:*:2 12000:*:2 11025:*:2 8000:*:2\"
   close_on_pause \"no\"
   always_on \"yes\""
+  # Through MustardOS's sound server the music stops, so there the player waits for the chip.
+  [ -n "$KNULLI" ] && OUTPUT="$OUTPUT
+  fallback_device \"default\""
+  # MPD pauses when the chip fails, for example when the system holds it after a sleep.
+  export GKDMUSIC_RESUME_AFTER_ERROR=1
   SOUND=(--alsa --chip-volume "0:digital volume:$CHIP_FULL" --chip-store "$CONFDIR/chip-volumes"
     --headphone-gain "Headphone Volume:3"  # As in KNULLI's trimui-volume-attenuate.
     --start-volume "${SYSTEM_VOLUME:-50}")

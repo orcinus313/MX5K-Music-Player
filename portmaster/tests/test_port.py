@@ -1915,6 +1915,21 @@ def knulli():
     mpd("play")
     wait_for(lambda: sound.stat().st_size > size + 200000, "sound on muOS", 15)
     assert "error" not in status() and set(rates.read_text().split()) == {"96000"}, rates.read_text()
+    passed("muos: the songs reach the chip")
+    # After a sleep the chip fails, and MustardOS's sound server holds it for some seconds: the
+    # player resumes by itself once the chip is free, and never goes through the server.
+    lost, busy = Path(f"{sound}.lost"), Path(f"{sound}.busy")
+    busy.touch()
+    lost.touch()
+    wait_for(lambda: status()["state"] == "pause" and "error" in status(), "output error on muOS", 15)
+    lost.unlink()
+    time.sleep(5)
+    assert status()["state"] == "pause", status()
+    busy.unlink()
+    size = sound.stat().st_size
+    wait_for(lambda: status()["state"] == "play" and sound.stat().st_size > size + 100000, "resumed by itself", 20)
+    assert "Using" not in (PORT / "log.txt").read_text(), (PORT / "log.txt").read_text()
+    passed("muos: playing again by itself once the chip is free")
     pad("+back", "+start")
     assert_clean_knulli(process, "muos-chip", remembered)
     assert chip.read_text() == "0\n" and "knulli-audio" not in log.read_text(), log.read_text()
