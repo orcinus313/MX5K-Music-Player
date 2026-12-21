@@ -14,6 +14,10 @@ Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.ex
 
 On plumOS and ZyperOS (GKD Pixel2), the music folder is `Music` at the top of the card. If `Music` holds no songs and `roms/music` (`Roms/music` on ZyperOS) does, that folder is used instead. If both hold songs, only `Music` is used. To install by hand, use `roms/ports` (`Roms/Ports` on ZyperOS).
 
+On MustardOS (muOS), the music folder is `music` at the top of the card. If it holds no songs and `ROMS/music` does, that folder is used instead.
+
+The music folder can also be chosen on the device, with "Music Folder" (音楽フォルダ) in Settings. Open a place such as the card, go into the folder you want and choose "Use This Folder": the player starts again and reads the songs of that folder. The back button goes up one folder. "Automatic" goes back to the folder found as described above. A folder chosen here comes before `MUSIC_DIR` in `config.ini`. Favorites and playlists remember songs by their place in the music folder, so after a change of the folder some of their songs may not be found.
+
 Formats: FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF.
 
 ## Sending songs over Wi-Fi
@@ -96,6 +100,8 @@ On KNULLI (TrimUI Brick), songs are played at their own sample rate (8, 11.025, 
 KNULLI lowers the output by 18 dB when headphones are plugged in. If full volume is too quiet, open "Maximum Volume" (最大音量設定) in Settings and choose standard, +6 dB, +12 dB or +18 dB. It changes when you press confirm; Back leaves it as it was. **The sound gets louder as soon as you confirm**, so turn the volume down first and go up one step at a time. Background hiss may get louder too. The speaker is not affected. Quitting sets the standard level again, and the next start uses the limit you chose.
 
 Other programs are silent while the player is open. To listen with Bluetooth headphones, connect them before you start the player; the sound then goes through KNULLI's 48 kHz mixer, with KNULLI's volume. To use the mixer always, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`.
+
+On MustardOS (muOS) on the TrimUI Brick, the player uses the sound chip directly in the same way, with the same volume handling as on KNULLI, because through MustardOS's sound server (PipeWire) the sound can stop in the middle of a song. The starting volume follows MustardOS's volume, which the player leaves unchanged. Where the chip cannot be opened, and with Bluetooth, the sound goes through the sound server as before.
 
 KNULLI's power saving (dimming, muting and sleeping after a time without buttons) waits while music plays. The screen turns off after the time chosen under "Power". While paused or stopped, KNULLI's settings apply. The device may not go to sleep by itself after the music has ended, so press the power button when you are done.
 

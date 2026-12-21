@@ -1,0 +1,247 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -20,7 +20,9 @@
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
++#include <cstdio>
+ #include <cstring>
++#include <filesystem>
+ #include <csignal>
+ #include <fstream>
+ #include <iostream>
+@@ -41,7 +43,8 @@
+     std::string font, socket, capture, exercise, settings, history, pulse, battery, music, favoriteFile, playlistDir;
+     std::string replaygainWorker, replaygainState, initProbe, backlight, soundRoot, volumeFile, usbTool, headphonePin, volumeStore, thumbnailDir;
+     std::string chipVolume, chipStore, headphoneGain, screenTool, playingFile;
+-    std::vector<std::string> art;
++    std::vector<std::string> art, folderRoots;
++    std::string folderStore, autoFolder;
+     int idleGraceMs = 0, volumeSteps = 0;
+     int speakerLevel = 0, startVolume = 100;
+     bool printedButtons = false;
+@@ -75,6 +78,9 @@
+         else if (key == "--pulse-socket") o.pulse = value();
+         else if (key == "--battery") o.battery = value();
+         else if (key == "--music-root") o.music = value();
++        else if (key == "--folder-root") o.folderRoots.push_back(value());
++        else if (key == "--folder-store") o.folderStore = value();
++        else if (key == "--auto-folder") o.autoFolder = value();
+         else if (key == "--probe-init") o.initProbe = value();
+         else if (key == "--replaygain-worker") o.replaygainWorker = value();
+         else if (key == "--replaygain-state") o.replaygainState = value();
+@@ -207,6 +213,11 @@
+         screen.simulated = !player;
+         loadChoices();
+         screen.canFindUsb = usbTool.available();
++        screen.musicFolder = options.music;
++        screen.autoFolder = options.autoFolder.empty() ? options.music : options.autoFolder;
++        std::string chosen;
++        if (!options.folderStore.empty()) std::getline(std::ifstream(options.folderStore), chosen);
++        screen.folderAuto = chosen.empty() || chosen.front() != '/';
+         screen.keepsVolumes = soundWatch.keepsVolumes();
+         screen.turnsChip = soundWatch.turnsChip();
+         screen.boosts = soundWatch.boosts();
+@@ -514,6 +525,7 @@
+     Playback playback;
+     Art art;
+     bool quitting = false;
++    bool restart = false;  // Settings chose another music folder; the launcher starts again.
+     const Options& opts;
+     // The address and the number have to be read while nobody presses a button.
+     bool showsAddress() const {
+@@ -875,6 +887,42 @@
+         pauseNotice.clear();
+         return true;
+     }
++    // The places that the launcher offers, or the folders inside one of them.
++    void openFolders(const std::string& path) {
++        screen.folderPath = path;
++        screen.folderRows.clear();
++        if (path.empty()) screen.folderRows = opts.folderRoots;
++        std::error_code error;
++        if (!path.empty())
++            for (std::filesystem::directory_iterator it(path, error), end; !error && it != end; it.increment(error)) {
++                const auto name = it->path().filename().string();
++                std::error_code kind;
++                // The launcher writes the folder into MPD's settings between quotes.
++                if (!name.empty() && name[0] != '.' && name.find_first_of("\"\\") == std::string::npos &&
++                    it->is_directory(kind))
++                    screen.folderRows.push_back(it->path().string());
++            }
++        std::sort(screen.folderRows.begin(), screen.folderRows.end());
++        screen.focus = 0;
++    }
++    // An empty path goes back to the folder that the launcher finds by itself.
++    void chooseFolder(const std::string& path) {
++        if (!opts.folderStore.empty()) {
++            if (path.empty()) std::remove(opts.folderStore.c_str());
++            else {
++                std::ofstream file(opts.folderStore);
++                file << path << '\n';
++                if (!file) {
++                    screen.notice = "音楽フォルダを保存できません";
++                    return;
++                }
++            }
++        }
++        screen.chooseFolder = false;
++        screen.focus = 7;
++        screen.folderAuto = path.empty();
++        if ((path.empty() ? screen.autoFolder : path) != opts.music) restart = quitting = true;
++    }
+     void openTransfer() {
+         closeOverlay();
+         screen.notice.clear();
+@@ -1124,6 +1172,25 @@
+                 screen.focus = 2;
+                 return true;
+             }
++            if (screen.chooseFolder && a == Action::Back) {
++                const auto path = screen.folderPath;
++                if (path.empty()) {
++                    screen.chooseFolder = false;
++                    screen.focus = 7;
++                    return true;
++                }
++                const auto& roots = opts.folderRoots;
++                const bool top = std::find(roots.begin(), roots.end(), path) != roots.end();
++                openFolders(top ? std::string() : std::filesystem::path(path).parent_path().string());
++                const auto at = std::find(screen.folderRows.begin(), screen.folderRows.end(), path);
++                if (at != screen.folderRows.end()) screen.focus = 1 + static_cast<int>(at - screen.folderRows.begin());
++                return true;
++            }
++            if (screen.chooseFolder && a == Action::Confirm) {
++                if (screen.focus == 0) chooseFolder(screen.folderPath);
++                else if (screen.focus <= static_cast<int>(screen.folderRows.size())) openFolders(screen.folderRows[screen.focus - 1]);
++                return true;
++            }
+             if (a == Action::Confirm && screen.focus == 1) {
+                 if (playback.connected && !playback.replayGain.empty()) {
+                     screen.chooseReplayGain = true;
+@@ -1166,11 +1233,16 @@
+                 request({Operation::Update});
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 7 && player) {
++            if (a == Action::Confirm && screen.focus == 7) {
++                screen.chooseFolder = true;
++                openFolders("");
++                return true;
++            }
++            if (a == Action::Confirm && screen.focus == 8 && player) {
+                 openTransfer();
+                 return true;
+             }
+-            if (a == Action::Confirm && screen.focus == 9) {
++            if (a == Action::Confirm && screen.focus == 10) {
+                 quitting = true;
+                 return true;
+             }
+@@ -1659,6 +1731,7 @@
+         setInhibit(false);
+         if (opts.trace)
+             std::cout << "TOTAL_MS=" << millis(startup) << " FRAMES=" << frames << '\n';
++        if (app.restart) return 3;
+     } catch (const std::exception& error) {
+         std::cerr << error.what() << '\n';
+         return 1;
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -95,6 +95,14 @@
+         {"A/B・X/Yボタンの入れ替え", "Swap A/B and X/Y Buttons"},
+         {"電源管理", "Power"},
+         {"ライブラリ更新", "Update Library"},
++        {"音楽フォルダ", "Music Folder"},
++        {"（自動）", " (automatic)"},
++        {"自動", "Automatic"},
++        {"このフォルダを使う", "Use This Folder"},
++        {"  · 使用中", "  · In use"},
++        {"使用中", "In use"},
++        {"フォルダを開き「このフォルダを使う」を選ぶと、アプリが再起動します", "Open a folder and choose \"Use This Folder\"; the player then starts again"},
++        {"音楽フォルダを保存できません", "The music folder could not be saved"},
+         {"システム情報", "System Information"},
+         {"アプリを終了", "Quit"},
+         {"（決定でUSB DACを探す）", " (select to find a USB DAC)"},
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -16,8 +16,8 @@
+                     muted{171, 190, 208, 255}, accent{107, 219, 195, 255},
+                     focusedColor{36, 73, 78, 255}, lineColor{51, 71, 89, 255};
+ const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
+-const std::array<std::string, 10> settings{"音声出力", "再生設定", "音量設定",
+-                                          "A/B・X/Yボタンの入れ替え", "言語 / Language", "電源管理", "ライブラリ更新", "Wi-Fiで曲を転送", "システム情報", "アプリを終了"};
++const std::array<std::string, 11> settings{"音声出力", "再生設定", "音量設定",
++                                          "A/B・X/Yボタンの入れ替え", "言語 / Language", "電源管理", "ライブラリ更新", "音楽フォルダ", "Wi-Fiで曲を転送", "システム情報", "アプリを終了"};
+ const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
+     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
+ const std::array<Song, 4> libraryDemo{{
+@@ -150,7 +150,8 @@
+         return screen.library.catalog && screen.category == All ?
+             static_cast<int>(screen.library.catalog->tracks.size()) : 0;
+     case Page::Queue: return static_cast<int>(playback.queue.size());
+-    case Page::Settings: return screen.chooseReplayGain || screen.chooseBoost ? 4 : static_cast<int>(settings.size());
++    case Page::Settings: return screen.chooseFolder ? 1 + static_cast<int>(screen.folderRows.size()) :
++                         screen.chooseReplayGain || screen.chooseBoost ? 4 : static_cast<int>(settings.size());
+     }
+     return 0;
+ }
+@@ -450,8 +451,9 @@
+         header = tr("再生キュー");
+         detail = counted(p.queue.size(), Counted::Songs);
+     } else {
+-        header = s.chooseReplayGain ? "ReplayGain" : s.chooseBoost ? tr("最大音量設定") : tr("設定");
+-        detail = s.chooseBoost ? tr("ヘッドホンだけに効きます。決定すると変わります") : tr(s.settingsNotice);
++        header = s.chooseFolder ? tr("音楽フォルダ") : s.chooseReplayGain ? "ReplayGain" : s.chooseBoost ? tr("最大音量設定") : tr("設定");
++        detail = s.chooseFolder ? (s.folderPath.empty() ? tr("フォルダを開き「このフォルダを使う」を選ぶと、アプリが再起動します") : s.folderPath) :
++                 s.chooseBoost ? tr("ヘッドホンだけに効きます。決定すると変わります") : tr(s.settingsNotice);
+     }
+     const int span = small_ ? width_ - 24 : 1476;
+     // Never more rows than rowStart() covers, for which the thumbnails are loaded.
+@@ -479,7 +481,17 @@
+         int width = small_ ? span - 28 : 1370;
+         std::string label, note, uri;
+         if (s.page == Page::Settings) {
+-            if (s.chooseReplayGain) {
++            if (s.chooseFolder) {
++                if (i == 0) {
++                    label = s.folderPath.empty() ? tr("自動") : tr("このフォルダを使う");
++                    note = s.folderPath.empty() ? s.autoFolder : s.folderPath;
++                    if (s.folderPath.empty() ? s.folderAuto : !s.folderAuto && s.folderPath == s.musicFolder) note += tr("  · 使用中");
++                } else {
++                    const auto& path = s.folderRows[i - 1];
++                    label = s.folderPath.empty() ? path : path.substr(path.find_last_of('/') + 1);
++                    if (path == s.musicFolder) note = tr("使用中");
++                }
++            } else if (s.chooseReplayGain) {
+                 const std::array<std::string, 4> modes{"off", "track", "album", "auto"};
+                 label = modes[i];
+                 if (p.replayGain == label) note = tr("MPD 適用中");
+@@ -488,12 +500,12 @@
+                 if (s.headphoneBoost == i) note = tr("選択済み");
+             } else {
+                 label = i == 2 && s.boosts ? tr("最大音量設定") : tr(settings[i]);
+-                const std::array<std::string, 10> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
++                const std::array<std::string, 11> notes{tr(orDash(s.output.name)) + (s.canFindUsb ? tr("（決定でUSB DACを探す）") : ""), "ReplayGain · " + orDash(p.replayGain),
+                    s.keepsVolumes ? (s.fineVolume ? tr("ソフトボリューム") : tr("システムボリューム")) + tr("（決定で変更）") :
+                    s.boosts ? tr("ヘッドホン ") + (s.headphoneBoost ? "+" + std::to_string(6 * s.headphoneBoost) + " dB" : tr("標準")) :
+                    s.turnsChip ? tr("音声チップの音量をアプリで調整") : tr("読み取り専用"),
+                    confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")), englishText ? "English" : "日本語", s.canBlank ? screenOffText(s.screenOff) : tr("本体の設定に従う"),
+-                   s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), tr("PCやスマホのブラウザーから送る"), "SDL2", tr("SELECT + START でも終了")};
++                   s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status), orDash(s.musicFolder) + (s.folderAuto ? tr("（自動）") : ""), tr("PCやスマホのブラウザーから送る"), "SDL2", tr("SELECT + START でも終了")};
+                 note = notes[i];
+             }
+         } else if (s.page == Page::Queue) {
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -32,6 +32,10 @@
+     bool search = false, active = true, simulated = false, nativeLegends = false;
+     bool chooseReplayGain = false, canBlank = false, canFindUsb = false, keepsVolumes = false, turnsChip = false, boosts = false, chooseBoost = false;
+     bool swapAB = false;  // X and Y change places with them.
++    // Settings > Music Folder. An empty folderPath lists the places; the rows are full paths.
++    bool chooseFolder = false, folderAuto = true;
++    std::string folderPath, musicFolder, autoFolder;
++    std::vector<std::string> folderRows;
+     int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
+     int headphoneBoost = 0;  // Steps of 6 dB above the firmware's level for headphones.
+     bool fineVolume = true;  // The player's own volume steps, where the system has its volume file.

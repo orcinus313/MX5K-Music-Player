@@ -58,6 +58,10 @@ if [ -n "$CARD" ]; then
     MUSIC_DIR="$roms/music"
   fi
 fi
+### MustardOS (muOS) gives the top of the card, where the folders of the system are in ROMS.
+if [ "$CFW_NAME" = "muOS" ] && ! has_songs "$MUSIC_DIR" && has_songs "/$directory/ROMS/music"; then
+  MUSIC_DIR="/$directory/ROMS/music"
+fi
 # The value of a line "name = value", without the marks that Windows editors leave.
 setting() {
   local value
@@ -75,6 +79,25 @@ case "$custom" in
   /*) MUSIC_DIR="$custom" ;;
   *) echo "MUSIC_DIR must be an absolute path and was ignored: $custom" ;;
 esac
+### A folder chosen in Settings comes before all of these.
+AUTO_DIR="$MUSIC_DIR"
+chosen=$(head -n 1 "$CONFDIR/music-folder" 2>/dev/null)
+case "$chosen" in
+  *[\"\\]*) echo "The chosen music folder contains a quote or backslash and was ignored: $chosen" ;;
+  /*) MUSIC_DIR="$chosen"; echo "Music folder chosen in Settings" ;;
+esac
+### The places where Settings lets the user look for a music folder, each once.
+FOLDERS=(--folder-store "$CONFDIR/music-folder" --auto-folder "$AUTO_DIR")
+roots=""
+for place in "/$directory" "$(dirname "$(readlink -f "/$directory/ports")")" "$CARD" /mnt/mmc /mnt/sdcard /mnt/SDCARD \
+    /storage/roms /userdata/roms /roms /roms2 /media/* /run/media/*/*; do
+  [ -n "$place" ] && [ -d "$place" ] || continue
+  place=$(readlink -f "$place")
+  case ",$roots," in *",$place,"*) continue ;; esac
+  roots="$roots${roots:+,}$place"
+  FOLDERS+=(--folder-root "$place")
+done
+echo "Music folder choices: $roots"
 # A missing folder (card not inserted) must not empty the saved library.
 AUTO_UPDATE="no"
 UPDATE=()
@@ -116,26 +139,58 @@ CHIP_FULL=""
 CHIP_KEPT=/tmp/mx5kmusic-chip-volume
 SYSTEM_VOLUME=""
 knulli_chip() {
-  local sink value
+  local sink
   case "$(cat "$KROOT/boot/boot/knulli.board" 2>/dev/null)" in trimui-*) ;; *) return 1 ;; esac
   [ -z "$(setting SOUND_DEVICE)" ] || { echo "Sound chip: not used, SOUND_DEVICE is set"; return 1; }
   sink=$(LANG=C timeout 5 pactl get-default-sink 2>/dev/null)
   # Bluetooth and other outputs stay with the sound server.
   case "$sink" in *sndcodec*) ;; *) echo "Sound chip: not used, the output is ${sink:-unknown}"; return 1 ;; esac
-  value=$(cat "$CHIP_KEPT" 2>/dev/null)
-  [ -n "$value" ] || value=$(amixer -c 0 cget "$CHIP_CONTROL" 2>/dev/null | sed -n 's/^ *: values=\([0-9][0-9]*\).*/\1/p')
-  [ -n "$value" ] || { echo "Sound chip: no volume control"; return 1; }
+  chip_volume || return 1
   # The server lets go of the chip, and takes it again by itself when something plays.
   timeout 5 pactl suspend-sink "$sink" 1
-  for _ in 1 2 3 4 5; do
-    if head -c 17640 /dev/zero | timeout 5 aplay -q -t raw -D "${GKDMUSIC_CHIP:-hw:0,0}" -f S16_LE -r 44100 -c 2 -; then
-      echo "$value" > "$CHIP_KEPT"
-      CHIP_FULL="$value"
+  open_chip 5
+}
+### MustardOS (muOS) on the same handhelds: its sound server (PipeWire) can stop in the middle of a
+### song while it keeps the chip, and lets go of the chip after some seconds of silence.
+muos_chip() {
+  local sink
+  amixer -c 0 cget "$CHIP_CONTROL" >/dev/null 2>&1 || return 1
+  echo "Sound server: XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-none} PIPEWIRE_RUNTIME_DIR=${PIPEWIRE_RUNTIME_DIR:-none}" \
+    "tools: $(for tool in pactl wpctl pw-cli; do command -v "$tool" >/dev/null && printf '%s ' "$tool"; done)"
+  [ -z "$(setting SOUND_DEVICE)" ] || { echo "Sound chip: not used, SOUND_DEVICE is set"; return 1; }
+  if command -v pactl >/dev/null; then
+    sink=$(LANG=C timeout 5 pactl get-default-sink 2>/dev/null)
+    case "$sink" in *bluez*) echo "Sound chip: not used, the output is $sink"; return 1 ;; esac
+    echo "Sound server output: ${sink:-unknown}"
+    [ -n "$sink" ] && timeout 5 pactl suspend-sink "$sink" 1
+  fi
+  chip_volume || return 1
+  # On MustardOS 2606 the chip was free after about ten seconds.
+  open_chip 60
+}
+# The value of the chip's volume that the system leaves.
+chip_volume() {
+  CHIP_VALUE=$(cat "$CHIP_KEPT" 2>/dev/null)
+  [ -n "$CHIP_VALUE" ] || CHIP_VALUE=$(amixer -c 0 cget "$CHIP_CONTROL" 2>/dev/null | sed -n 's/^ *: values=\([0-9][0-9]*\).*/\1/p')
+  [ -n "$CHIP_VALUE" ] || { echo "Sound chip: no volume control"; return 1; }
+}
+# Tries to open the chip, as many times as asked.
+try_chip() {
+  head -c 17640 /dev/zero | timeout 5 aplay -q -t raw -D "${GKDMUSIC_CHIP:-hw:0,0}" -f S16_LE -r 44100 -c 2 -
+}
+open_chip() {
+  local try
+  for try in $(seq "$1"); do
+    # The first error is enough in the log.
+    if { [ "$try" = 1 ] && try_chip; } || { [ "$try" != 1 ] && try_chip 2>/dev/null; }; then
+      echo "$CHIP_VALUE" > "$CHIP_KEPT"
+      CHIP_FULL="$CHIP_VALUE"
+      [ "$try" -gt 1 ] && echo "Sound chip: opened at try $try"
       return 0
     fi
     sleep 0.3
   done
-  echo "Sound chip: it cannot be opened"
+  echo "Sound chip: it cannot be opened after $1 tries"
   return 1
 }
 if [ -n "$KNULLI" ] && knulli_chip; then
@@ -147,6 +202,9 @@ if [ -n "$KNULLI" ] && knulli_chip; then
       SYSTEM_VOLUME=$(LANG=C timeout 5 pactl get-sink-volume @DEFAULT_SINK@ | sed -n 's/^[^%]*[^0-9%]\([0-9][0-9]*\)%.*/\1/p' | head -n 1)
       ;;
   esac
+elif [ "$CFW_NAME" = "muOS" ] && muos_chip; then
+  CHIP="${GKDMUSIC_CHIP:-hw:0,0}"
+  SYSTEM_VOLUME=$(LANG=C timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '$1 == "Volume:" { printf "%d", $2 * 100 + 0.5 }')
 fi
 
 ### Sound server where there is one, otherwise ALSA with the firmware's device.
@@ -392,7 +450,7 @@ cleanup() {
   # moved the system's volume.
   if [ -n "$CHIP" ]; then
     amixer -q -c 0 cset "$CHIP_CONTROL" "$CHIP_FULL" >/dev/null && rm -f "$CHIP_KEPT"
-    [ -n "$SYSTEM_VOLUME" ] && knulli-audio setSystemVolume "$SYSTEM_VOLUME" >/dev/null
+    [ -n "$KNULLI" ] && [ -n "$SYSTEM_VOLUME" ] && knulli-audio setSystemVolume "$SYSTEM_VOLUME" >/dev/null
   fi
   if [ -n "$VOLUME_BEFORE" ] && [ -w "$VOLUME_FILE" ]; then
     echo "$VOLUME_BEFORE" > "$VOLUME_FILE.mx5kmusic" && mv -f "$VOLUME_FILE.mx5kmusic" "$VOLUME_FILE"
@@ -476,7 +534,7 @@ fi
   --settings "$CONFDIR/layout" --history "$CONFDIR/history" \
   --favorites "$CONFDIR/favorites" --playlist-dir "$CONFDIR/playlists" \
   --thumbnail-dir "$CONFDIR/thumbnails" \
-  "${BATTERY[@]}" "${BLANK[@]}" "${KNULLI_OPTIONS[@]}" "${PADS[@]}" "${WAKE[@]}" "${UPDATE[@]}" &
+  "${BATTERY[@]}" "${BLANK[@]}" "${KNULLI_OPTIONS[@]}" "${PADS[@]}" "${WAKE[@]}" "${UPDATE[@]}" "${FOLDERS[@]}" &
 ui_pid=$!
 if [ -n "$HEALTH" ]; then
   [ -s "$HEALTH" ] && mv -f "$HEALTH" "$GAMEDIR/health-old.txt"
@@ -484,5 +542,13 @@ if [ -n "$HEALTH" ]; then
   health_pid=$!
 fi
 wait "$ui_pid"
-echo "Player exit code: $?"
+code=$?
+echo "Player exit code: $code"
 ui_pid=""
+### Settings chose another music folder, and everything starts again with it. Signals that
+### cleanup ignores would stay ignored in the new shell.
+if [ "$code" = 3 ]; then
+  cleanup
+  trap - HUP INT TERM
+  exec bash "$0"
+fi

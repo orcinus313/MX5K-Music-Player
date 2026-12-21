@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import zipfile
@@ -762,6 +763,19 @@ def launch():
     return process
 
 
+def restarted():
+    """After a folder was chosen in Settings, the launcher has started everything again."""
+    before = processes().get("gkd-dap-ui.real")
+    wait_for(lambda: "Player exit code: 3" in (PORT / "log-old.txt").read_text(errors="replace")
+             if (PORT / "log-old.txt").exists() else False, "restart")
+    wait_for(lambda: processes().get("gkd-dap-ui.real") not in (None, before) and sockets(), "player again")
+    wait_for(lambda: "updating_db" not in status(), "library update")
+    window = wait_for(lambda: subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "GKD-DAP"],
+                                             capture_output=True, text=True).stdout.split(), "window")
+    run("xdotool", "windowfocus", "--sync", window[-1])
+    time.sleep(3)
+
+
 def processes():
     found = {}
     for entry in Path("/proc").iterdir():
@@ -1027,7 +1041,7 @@ def scenarios():
     passed("leftover MPD is replaced")
 
     # Settings > last row leaves the app.
-    press("leftshoulder", *["dpdown"] * 9, "a")
+    press("leftshoulder", *["dpdown"] * 10, "a")
     assert_clean(process, "exit-settings")
 
     # A missing card keeps the library.
@@ -1361,7 +1375,7 @@ esac
     press("rightshoulder")
     passed("plumos: system volume chosen in Settings")
 
-    # Holding down runs to the last row of Settings; library update is three above it.
+    # Holding down runs to the last row of Settings; library update is four above it.
     press("leftshoulder")
     for way in ("dpup", "dpdown"):
         pad("+" + way)
@@ -1370,7 +1384,7 @@ esac
     turned("16-held-down")
     job = int(status("update")["updating_db"])
     wait_for(lambda: "updating_db" not in status(), "update job")
-    press("dpup", "dpup", "dpup", "a")
+    press(*["dpup"] * 4, "a")
     wait_for(lambda: "updating_db" not in status(), "update job after holding down")
     assert int(status("update")["updating_db"]) == job + 2
     time.sleep(1)
@@ -1446,6 +1460,51 @@ def zyperos():
     (card / "Music/Singles/._歌.flac").unlink()  # MPD lists any file with the name of a song.
     shutil.copyfile(MUSIC / "盤A/01.flac", card / "Music/Singles/歌.FLAC")
     library("zyperos-card-music", {"Singles/歌.FLAC"})
+
+    # MustardOS (muOS) gives the top of the card; the music may be in ROMS/music there.
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/roms"\nCFW_NAME="muOS"\n')
+    songs = {p.relative_to(MUSIC).as_posix() for p in MUSIC.rglob("*") if p.is_file()}
+    roms = WORK / "roms/ROMS"
+    roms.mkdir()
+    MUSIC.rename(roms / "music")
+    library("muos-roms-music", songs)
+
+    # Settings > Music Folder: open the folders from a place, use one, and go back to automatic.
+    other, store = roms / "その他", CONF / "music-folder"
+    other.mkdir()
+    shutil.copyfile(roms / "music/盤A/01.flac", other / "曲.flac")
+    process = launch()
+    log = (PORT / "log.txt").read_text()
+    places = next(row for row in log.splitlines() if row.startswith("Music folder choices: "))[22:].split(",")
+
+    def row(folder, name):
+        return 1 + sorted(p.name for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")).index(name)
+
+    press("leftshoulder", *["dpdown"] * 7, "a")
+    screenshot("58-music-folder-places")
+    press(*["dpdown"] * (1 + places.index(str(WORK / "roms"))), "a")
+    press(*["dpdown"] * row(WORK / "roms", "ROMS"), "a", "b", "b", "b")
+    time.sleep(1)
+    assert not store.exists() and "Player exit code" not in (PORT / "log.txt").read_text(), "going back changes nothing"
+    press("a", *["dpdown"] * (1 + places.index(str(WORK / "roms"))), "a")
+    press(*["dpdown"] * row(WORK / "roms", "ROMS"), "a", *["dpdown"] * row(roms, "その他"), "a")
+    screenshot("59-music-folder-open")
+    (PORT / "log-old.txt").unlink(missing_ok=True)
+    press("a")
+    restarted()
+    assert store.read_text() == f"{other}\n" and f"Music folder: {other}" in (PORT / "log.txt").read_text()
+    assert files() == {"曲.flac"}, files()
+    passed("music folder chosen in Settings")
+    (PORT / "log-old.txt").unlink()
+    press("leftshoulder", *["dpdown"] * 7, "a", "a")
+    restarted()
+    assert not store.exists() and files() == songs, files()
+    passed("music folder back to automatic")
+    pad("+back", "+start")
+    assert_clean(process, "muos-music-folder")
+    (roms / "music").rename(MUSIC)
+    shutil.rmtree(roms)
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/roms"\nCFW_NAME="ZyperOS"\n')
 
     # The GKD Pixel2: the chip is opened directly, and the mixer of the system at 48 kHz
     # when that fails, either at opening or when the format is set.
@@ -1835,6 +1894,45 @@ def knulli():
     (system / "busy").unlink()
     config.write_text("SOUND_DEVICE=default\n")
     server("knulli-chosen-device")
+
+    # MustardOS on the same handheld: its sound server stops in the middle of songs, so the player
+    # takes the chip there too, and the volume of the server is only read.
+    config.unlink()
+    (PORTS / "PortMaster/control.txt").write_text('directory="work/roms"\nCFW_NAME="muOS"\n')
+    (tools / "wpctl").write_text(f'#!/bin/sh\necho "wpctl $*" >> {log}\necho "Volume: 0.35"\n')
+    (tools / "wpctl").chmod(0o755)
+    log.write_text("")
+    kept.unlink()  # The volumes that the player remembers from KNULLI would come first.
+    process = launch()
+    chip_at(24)  # 35% is -27.4 dB, 24 times 1.16 dB.
+    text = (PORT / "log.txt").read_text()
+    assert "Sound: ALSA chip" in text and "system volume 35" in text, text
+    assert "pactl suspend-sink" in log.read_text(), log.read_text()
+    mpd("clear")
+    rates.unlink(missing_ok=True)
+    size = sound.stat().st_size
+    mpd(f'add "{songs.name}/96000.flac"')
+    mpd("play")
+    wait_for(lambda: sound.stat().st_size > size + 200000, "sound on muOS", 15)
+    assert "error" not in status() and set(rates.read_text().split()) == {"96000"}, rates.read_text()
+    pad("+back", "+start")
+    assert_clean_knulli(process, "muos-chip", remembered)
+    assert chip.read_text() == "0\n" and "knulli-audio" not in log.read_text(), log.read_text()
+    # MustardOS 2606 let go of the chip after about ten seconds.
+    (system / "busy").touch()
+    threading.Timer(4, (system / "busy").unlink).start()
+    process = launch()
+    text = (PORT / "log.txt").read_text()
+    assert "Sound: ALSA chip" in text and "Sound chip: opened at try" in text, text
+    pad("+back", "+start")
+    assert_clean_knulli(process, "muos-chip-freed-later", remembered)
+    sink.write_text("bluez_output.00_11_22_33_44_55.1\n")
+    server("muos-bluetooth")
+    sink.write_text(speaker + "\n")
+    (system / "busy").touch()
+    server("muos-chip-busy")
+    (system / "busy").unlink()
+    (tools / "wpctl").unlink()
     shutil.rmtree(songs)
 
 
@@ -1978,7 +2076,7 @@ def transfer():
     (staging / "part").write_bytes(b"half")
     process = launch()
     assert refused(), "nothing listens before the screen is open"
-    press("leftshoulder", *["dpdown"] * 7)
+    press("leftshoulder", *["dpdown"] * 8)
     screenshot("50-transfer-row")
     press("a")
     wait_for(lambda: not refused(), "transfer server", 5)
@@ -2089,7 +2187,7 @@ def transfer():
     shutil.rmtree(MUSIC / "Transfer")
     MUSIC.rename(WORK / "away")
     process = launch()
-    press("leftshoulder", *["dpdown"] * 7, "a")
+    press("leftshoulder", *["dpdown"] * 8, "a")
     assert refused() and not MUSIC.exists()
     screenshot("57-transfer-no-folder")
     press("b")
