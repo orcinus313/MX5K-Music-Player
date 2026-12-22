@@ -1,0 +1,13 @@
+Let "readcomments" tell tags with digits in their names too, such as R128_TRACK_GAIN.
+
+--- a/src/command/FileCommands.cxx
++++ b/src/command/FileCommands.cxx
+@@ -85,7 +85,7 @@
+ 		return false;
+ 
+ 	return std::none_of(s.begin(), s.end(), [=](const auto &ch) {
+-		return !IsAlphaASCII(ch) && ch != '_' && ch != '-';
++		return !IsAlphaNumericASCII(ch) && ch != '_' && ch != '-';
+ 	});
+ }
+ 

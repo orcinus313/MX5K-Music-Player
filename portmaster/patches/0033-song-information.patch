@@ -1,0 +1,919 @@
+Tell about a song with X, from wherever one is chosen, and delete its file after holding X for
+three seconds and confirming. X no longer stops the music.
+
+Three pages lie over the page below: the file, its tags, and the albums of its artist, from
+where an album opens in the Library. The total numbers of tracks and discs and the ReplayGain
+values come from MPD's "readcomments", as its database does not keep them. The Library now
+keeps an album open while it is read again, and a playlist plays without the songs whose files
+are gone.
+
+--- a/src/input.hpp
++++ b/src/input.hpp
+@@ -67,9 +67,11 @@
+         return true;
+     }
+     const SDL_Event& press() const { return press_; }
++    // Another button was pressed meanwhile, so that this one does nothing any more.
++    void cancel() { held_ = false; }
+     // True once, when the button has been held long enough.
+-    bool due() {
+-        if (!held_ || std::chrono::steady_clock::now() - since_ < std::chrono::milliseconds(500)) return false;
++    bool due(int ms = 500) {
++        if (!held_ || std::chrono::steady_clock::now() - since_ < std::chrono::milliseconds(ms)) return false;
+         held_ = false;
+         return true;
+     }
+--- a/src/library.cpp
++++ b/src/library.cpp
+@@ -72,6 +72,13 @@
+         t.disc = static_cast<unsigned>(std::strtoul(tag(song.get(), MPD_TAG_DISC).c_str(), nullptr, 10));
+         t.number = static_cast<unsigned>(std::strtoul(tag(song.get(), MPD_TAG_TRACK).c_str(), nullptr, 10));
+         t.serverAdded = mpd_song_get_added(song.get());
++        t.date = tag(song.get(), MPD_TAG_DATE);
++        t.ms = mpd_song_get_duration_ms(song.get());
++        if (const auto* format = mpd_song_get_audio_format(song.get())) {
++            t.rate = format->sample_rate;
++            t.dsd = format->bits == MPD_SAMPLE_FORMAT_DSD;
++            if (!t.dsd && format->bits != MPD_SAMPLE_FORMAT_FLOAT) t.bits = format->bits;
++        }
+         result.tracks.push_back(std::move(t));
+     }
+     return !stopping && mpd_response_finish(c);
+--- a/src/library.hpp
++++ b/src/library.hpp
+@@ -12,7 +12,10 @@
+ enum Category { Recent, All, Albums, Artists, AlbumArtists, Genres, Folders, Search, Playlists, Favorites, CategoryCount };
+ struct Track {
+     std::string uri, title, artist, album, albumArtist, genre, releaseId, trackId;
++    std::string date;
+     unsigned disc = 0, number = 0;
++    unsigned ms = 0, rate = 0, bits = 0;  // No bits where the number is not fixed.
++    bool dsd = false;
+     std::time_t serverAdded = 0, added = 0;
+ };
+ struct Group {
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -339,11 +339,12 @@
+         const auto previousCatalog = screen.library.catalog;
+         if (library && library->read(libraryRevision, screen.library)) {
+             if (previousCatalog != screen.library.catalog) {
+-                screen.group = screen.album = -1;
++                keepPlace(previousCatalog.get());
+                 refreshFavorites();
+                 screen.covers.clear();
+                 searchMatches();
+                 clampFocus();
++                if (screen.overlay.kind == OverlayKind::Info) fillInfo();
+             }
+             if (opts.trace)
+                 std::cout << "LIBRARY tracks=" << (screen.library.catalog ? screen.library.catalog->tracks.size() : 0)
+@@ -372,20 +373,19 @@
+                                      << " cache_bytes=" << thumb.cacheBytes << '\n';
+             const bool decoded = static_cast<bool>(thumb.surface);
+             screen.covers[thumb.path] = std::move(thumb.surface);
+-            const int count = itemCount(screen, playback), first = rowStart(screen.focus, count);
+-            if (decoded && screen.page == Page::Library && !currentGroup(screen))
++            const int count = coverRows(), first = rowStart(coverFocus(), count);
++            if (decoded)
+                 for (int i = first; i < std::min(first + 8, count) && !change; ++i) {
+-                    const auto* group = groupAt(screen, i);
++                    const auto* group = coverRow(i);
+                     change = group && group->cover == thumb.path;
+                 }
+         }
+-        if (thumbActive.empty() && screen.page == Page::Library && !currentGroup(screen)) {
+-            const int count = itemCount(screen, playback);
++        if (const int count = coverRows(); count && thumbActive.empty()) {
+             // The chosen row first, then its neighbours, so that scrolling finds them ready.
+             for (int step = 0; step <= 48 && thumbActive.empty(); ++step) {
+-                const int i = screen.focus + (step % 2 ? (step + 1) / 2 : -step / 2);
++                const int i = coverFocus() + (step % 2 ? (step + 1) / 2 : -step / 2);
+                 if (i < 0 || i >= count) continue;
+-                const auto* group = groupAt(screen, i);
++                const auto* group = coverRow(i);
+                 if (group && !group->folder.empty() && !screen.covers.count(group->cover)) {
+                     thumbActive = group->cover;
+                     thumbnails.request(thumbActive, opts.socket);
+@@ -400,6 +400,10 @@
+         }
+         if (player && player->read(revision, playback)) {
+             keepMove();
++            if (screen.overlay.kind == OverlayKind::Info && !infoLoaded && playback.details.uri == screen.info.song.uri) {
++                infoLoaded = true;
++                fillInfo();
++            }
+             if (!screen.playlist.empty() && oldPlaylist == screen.playlist && playback.connected &&
+                 playback.openPlaylist != oldPlaylist && !playback.openPlaylist.empty())
+                 screen.playlist = playback.openPlaylist;
+@@ -507,6 +511,17 @@
+         else std::rotate(first + moved.to, first + from, first + from + 1);
+         if (!moved.sent) screen.focus = moved.to;
+     }
++    // The confirmation tells the file, and "cancel" is chosen first.
++    bool askDelete() {
++        const auto song = cursorSong();
++        if (!player || song.uri.empty()) return false;
++        openMenu(tr("このファイルを削除しますか？"));
++        screen.overlay.value = song.uri;
++        menuUris = {song.uri};
++        option(Choice::Cancel, tr("取り消す"));
++        option(Choice::DeleteFile, tr("ファイルを削除する（元に戻せません）"));
++        return true;
++    }
+     bool onPlaying() const { return screen.page == Page::Playing && screen.overlay.kind == OverlayKind::None; }
+     // The mark beside the position tells the result.
+     void togglePlayingFavorite() {
+@@ -538,7 +553,7 @@
+ private:
+     enum class Choice {
+         Cancel, Send, Play, Append, Next, AddToList, AddAlbum, AddAlbumToList, Favorite,
+-        Remove, Up, Down, Clear, Save, Create, Rename, PickList, ReplayTrack, ReplayGroup, PlayArtist, PlayWhole, NewSearch, ShuffleList
++        Remove, Up, Down, Clear, Save, Create, Rename, PickList, ReplayTrack, ReplayGroup, PlayArtist, PlayWhole, NewSearch, ShuffleList, DeleteFile
+     };
+     std::vector<Choice> choices;
+     std::vector<std::string> menuUris, menuAlbum;
+@@ -548,6 +563,143 @@
+     int playingButton = 2;  // Where down goes back to on Now Playing.
+     Command pending{Operation::Stop};
+ 
++    // The song that the information and deleting are about: the chosen one of a list, or the
++    // current one on Now Playing.
++    Song cursorSong() const {
++        if (screen.overlay.kind == OverlayKind::Info) return screen.info.song;
++        if (screen.overlay.kind != OverlayKind::None || screen.search) return {};
++        if (screen.page == Page::Playing) return playback.song;
++        const auto at = [&](const std::vector<Song>& songs) {
++            return screen.focus >= 0 && screen.focus < static_cast<int>(songs.size()) ? songs[screen.focus] : Song{};
++        };
++        if (screen.page == Page::Queue) return at(playback.queue);
++        if (screen.page != Page::Library) return {};
++        if (screen.category == Playlists)
++            return !screen.playlist.empty() && screen.playlist == playback.openPlaylist ? at(playback.playlistSongs) : Song{};
++        const auto* track = libraryTrack(screen, screen.focus);
++        return track ? Song{-1, track->title, track->artist, track->album, track->uri} : Song{};
++    }
++    // Empty for anything that is not a path inside the music folder.
++    std::string musicFile(const std::string& uri) const {
++        const std::filesystem::path inside(uri);
++        if (opts.music.empty() || uri.empty() || inside.is_absolute() || uri.find("://") != uri.npos ||
++            std::find(inside.begin(), inside.end(), "..") != inside.end()) return {};
++        return (std::filesystem::path(opts.music) / inside).string();
++    }
++    bool openInfo() {
++        const auto song = cursorSong();
++        if (song.uri.empty()) return false;
++        closeOverlay();
++        screen.info = {};
++        screen.info.song = song;
++        screen.overlay.kind = OverlayKind::Info;
++        infoLoaded = false;
++        player->send({Operation::Details, 0, song.uri});
++        fillInfo();
++        return true;
++    }
++    void fillInfo() {
++        auto& info = screen.info;
++        const Track* track = nullptr;
++        info.artist = -1;
++        if (const auto* catalog = screen.library.catalog.get()) {
++            for (const auto& item : catalog->tracks) if (item.uri == info.song.uri) { track = &item; break; }
++            const auto& artist = track ? track->artist : info.song.artist;
++            const std::string name = artist.empty() ? "アーティスト不明" : artist;
++            const auto& groups = catalog->groups[Artists];
++            for (std::size_t i = 0; i < groups.size(); ++i) if (groups[i].title == name) info.artist = static_cast<int>(i);
++        }
++        songinfo::fill(info, musicFile(info.song.uri), track, infoLoaded ? playback.details : SongDetails{}, infoLoaded);
++        if (info.page == 2) {
++            const auto* artist = infoArtist(screen);
++            screen.overlay.focus = std::clamp(screen.overlay.focus, 0, artist ? static_cast<int>(artist->albums.size()) - 1 : 0);
++        }
++    }
++    bool infoInput(Action action) {
++        auto& info = screen.info;
++        auto& at = screen.overlay.focus;
++        const auto* artist = infoArtist(screen);
++        if (action == Action::Back || action == Action::X) { closeOverlay(); return true; }
++        if (action == Action::Transport) { send(Operation::Toggle); return true; }
++        if (action == Action::Left || action == Action::Right) {
++            info.page = (info.page + (action == Action::Right ? 1 : 2)) % 3;
++            at = 0;
++            return true;
++        }
++        if (action == Action::Up || action == Action::Down) {
++            const int last = info.page < 2 ? info.limit : artist ? static_cast<int>(artist->albums.size()) - 1 : 0;
++            at = std::clamp(at + (action == Action::Down ? 1 : -1), 0, last);
++            return true;
++        }
++        if (action != Action::Confirm || info.page != 2 || !infoAlbum(screen, at)) return false;
++        // On to the album in the Library, as if the artist had been chosen there.
++        const int group = info.artist, album = at;
++        closeOverlay();
++        leaveSearch();
++        if (!screen.playlist.empty()) {
++            screen.playlist.clear();
++            request({Operation::OpenPlaylist});
++        }
++        if (screen.page != Page::Library) focus[static_cast<int>(screen.page)] = screen.focus;
++        screen.page = Page::Library;
++        screen.category = Artists;
++        screen.query.clear();
++        screen.seekPreview = -1;
++        screen.group = screen.groupFocus = group;
++        screen.album = screen.albumFocus = album;
++        screen.focus = 0;
++        return true;
++    }
++    void deleteFile(const std::string& uri) {
++        const auto file = musicFile(uri);
++        std::error_code error;
++        // A song of a cue sheet is only a part of a file.
++        if (file.empty() || !std::filesystem::is_regular_file(file, error)) {
++            screen.notice = "この曲だけのファイルがないため削除できません";
++            return;
++        }
++        if (!std::filesystem::remove(file, error) || error) {
++            screen.notice = "ファイルを削除できません";
++            return;
++        }
++        std::cout << "Deleted: " << uri << '\n';
++        // The update takes the song out of the library and the queue, except while it is the current one.
++        if (playback.song.uri == uri) request({Operation::Remove, playback.song.id});
++        request({Operation::Update});
++        screen.notice = "ファイルを削除しました";
++    }
++    // The rows with pictures: groups in the Library, or the albums on the last page about a song.
++    bool infoCovers() const { return screen.overlay.kind == OverlayKind::Info && screen.info.page == 2; }
++    int coverRows() const {
++        const auto* artist = infoArtist(screen);
++        if (infoCovers()) return artist ? static_cast<int>(artist->albums.size()) : 0;
++        return screen.page == Page::Library && !currentGroup(screen) ? itemCount(screen, playback) : 0;
++    }
++    int coverFocus() const { return infoCovers() ? screen.overlay.focus : screen.focus; }
++    const Group* coverRow(int row) const { return infoCovers() ? infoAlbum(screen, row) : groupAt(screen, row); }
++    // What is open in the Library stays open when it was read again. Numbers may have changed.
++    void keepPlace(const Catalog* old) {
++        const int category = screen.category, group = screen.group, album = screen.album;
++        auto& row = screen.page == Page::Library ? screen.focus : focus[static_cast<int>(Page::Library)];
++        screen.group = screen.album = -1;
++        if (!old || !screen.library.catalog || category < 0 || category == All || category >= Search ||
++            group < 0 || group >= static_cast<int>(old->groups[category].size())) return;
++        const auto same = [](const Group& a, const Group& b) { return a.title == b.title && a.folder == b.folder; };
++        const auto& was = old->groups[category][group];
++        const auto& groups = screen.library.catalog->groups[category];
++        const auto now = std::find_if(groups.begin(), groups.end(), [&](const Group& item) { return same(item, was); });
++        if (now == groups.end()) { row = screen.groupFocus; return; }
++        screen.group = screen.groupFocus = static_cast<int>(now - groups.begin());
++        if (album < 0 || album >= static_cast<int>(was.albums.size())) return;
++        const auto& open = old->groups[Albums][was.albums[album]];
++        for (std::size_t i = 0; i < now->albums.size(); ++i)
++            if (same(screen.library.catalog->groups[Albums][now->albums[i]], open)) {
++                screen.album = screen.albumFocus = static_cast<int>(i);
++                return;
++            }
++        row = screen.albumFocus;
++    }
++
+     void refreshFavorites() {
+         screen.favorites.clear();
+         screen.favoriteUris.clear();
+@@ -803,6 +955,7 @@
+             return;
+         case Choice::Cancel: return;
+         case Choice::NewSearch: openSearch(); return;
++        case Choice::DeleteFile: deleteFile(cmd.uri); return;
+         case Choice::ShuffleList: shuffleList(cmd.uri); return;
+         case Choice::PlayArtist: case Choice::PlayWhole:
+             cmd.operation = Operation::PlayAlbum;
+@@ -944,6 +1097,7 @@
+     }
+     bool overlayInput(Action action) {
+         if (screen.overlay.kind == OverlayKind::Transfer) return transferInput(action);
++        if (screen.overlay.kind == OverlayKind::Info) return infoInput(action);
+         auto& editor = screen.overlay;
+         if (action == Action::Back) { cancelOverlay(); return true; }
+         if (editor.kind == OverlayKind::Menu) {
+@@ -1078,15 +1232,12 @@
+     }
+     bool act(Action a) {
+         if (screen.overlay.kind == OverlayKind::ReplayGain) return replaygain.input(screen.overlay, a);
+-        if (a == Action::X && player) {
+-            send(Operation::Stop);
+-            return true;
+-        }
+         if (a == Action::PreviousSong || a == Action::NextSong) {
+             send(a == Action::NextSong ? Operation::Next : Operation::PreviousOrRestart);
+             return true;
+         }
+         if (screen.overlay.kind != OverlayKind::None) return overlayInput(a);
++        if (a == Action::X && player) return openInfo();
+         if (a == Action::Y && (screen.page == Page::Queue ||
+                               (screen.page == Page::Library && screen.category >= 0))) {
+             collectionMenu();
+@@ -1357,6 +1508,7 @@
+     unsigned transferRevision = 0;
+     Clock::time_point transferOpened{};
+     bool searchingUsb = false, pauseSeen = false;
++    bool infoLoaded = false;  // MPD has read the tags of the song in screen.info.
+     std::string pauseNotice;
+     unsigned libraryRevision = 0, outputRevision = 0;
+     bool selectHeld = false, updateRequested = false;
+@@ -1540,7 +1692,7 @@
+         Blank blank(opts.backlight, opts.screenTool);
+         PlayingFile playingFile(opts.playingFile);
+         app.screen.canBlank = blank.available();
+-        Hold hold, holdY;
++        Hold hold, holdY, holdX;
+         Repeat repeat;
+         // Y is down where up and down move the song. Let go without them, it opens the menu.
+         bool moveHeld = false, moveUsed = false;
+@@ -1617,8 +1769,13 @@
+             bool shortY = false;
+             const bool waitsY = (event.type != SDL_CONTROLLERBUTTONDOWN || app.onPlaying()) &&
+                                 holdY.take(event, SDL_CONTROLLER_BUTTON_Y, shortY);
++            // X tells about the song when it is let go, or asks after three seconds whether to delete it.
++            if (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.button != SDL_CONTROLLER_BUTTON_X) holdX.cancel();
++            bool shortX = false;
++            const bool waitsX = holdX.take(event, SDL_CONTROLLER_BUTTON_X, shortX);
++            dirty = (shortX && app.event(holdX.press())) || dirty;
+             repeat.start(event);
+-            return (waits && !pressed) || waitsY ? dirty : app.event(event) || dirty;
++            return (waits && !pressed) || waitsY || waitsX ? dirty : app.event(event) || dirty;
+         };
+         bool deferredFrame = false;
+         auto nextPanelSample = Clock::time_point::min();
+@@ -1681,6 +1838,7 @@
+                 app.showPlaying();
+                 dirty = true;
+             }
++            if (holdX.due(3000) && app.screen.active) dirty = app.askDelete() || dirty;
+             if (holdY.due() && app.screen.active && app.onPlaying()) {
+                 app.togglePlayingFavorite();
+                 dirty = true;
+--- a/src/playback.hpp
++++ b/src/playback.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ struct Song {
+@@ -12,6 +13,12 @@
+     }
+ };
+ 
++// The tags of one file as they are written there.
++struct SongDetails {
++    std::string uri;
++    std::vector<std::pair<std::string, std::string>> comments;
++};
++
+ struct Playback {
+     bool connected = false, playing = false, paused = false;
+     bool shuffle = false, repeat = false;
+@@ -24,4 +31,5 @@
+     std::vector<std::string> playlists;
+     std::string openPlaylist, storedNotice;
+     unsigned queueVersion = 0;
++    SongDetails details;  // Of the song that was asked for last.
+ };
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -53,6 +53,16 @@
+     std::sort(names.begin(), names.end());
+     return mpd_response_finish(c);
+ }
++// False only when the connection is lost. A file without readable tags has no comments.
++bool readDetails(mpd_connection* c, const std::string& uri, SongDetails& details) {
++    details = {uri, {}};
++    if (mpd_send_command(c, "readcomments", uri.c_str(), nullptr))
++        while (mpd_pair* pair = mpd_recv_pair(c)) {
++            details.comments.emplace_back(pair->name, pair->value);
++            mpd_return_pair(c, pair);
++        }
++    return mpd_response_finish(c) || mpd_connection_clear_error(c);
++}
+ bool createEmpty(const std::string& directory, const std::string& name) {
+     if (directory.empty()) return false;
+     const int base = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+@@ -143,6 +153,9 @@
+         int play = -1;
+         for (std::size_t i = 0; i < songs.size(); ++i) {
+             const int id = mpd_run_add_id(c, songs[i].uri.c_str());
++            // The file of another song on the list may have been deleted.
++            if (id < 0 && i != position && mpd_connection_get_error(c) == MPD_ERROR_SERVER &&
++                mpd_connection_get_server_error(c) == MPD_SERVER_ERROR_NO_EXIST && mpd_connection_clear_error(c)) continue;
+             if (id < 0) return false;
+             if (i == position) play = id;
+         }
+@@ -303,6 +316,7 @@
+     unsigned queueVersion = 0;
+     std::string selected;
+     std::string message;
++    SongDetails details;
+     auto nextPlaylistPoll = std::chrono::steady_clock::time_point{};
+     bool freshQueue = true;
+     // The song chosen from the list of all songs, until another one plays. MPD numbers its songs
+@@ -382,6 +396,11 @@
+         };
+         if (!refreshQueue()) { disconnected(); continue; }
+         for (const auto& command : commands) {
++            if (command.operation == Operation::Details) {
++                if (readDetails(c, command.uri, details)) continue;
++                status.reset();
++                break;
++            }
+             message.clear();
+             const bool stored = command.operation >= Operation::OpenPlaylist;
+             switch (command.operation) {
+@@ -459,6 +478,7 @@
+             continue;
+         }
+         current.notice = message;
++        current.details = details;
+         current.queue = std::move(queue);
+         current.queueVersion = queueVersion;
+         current.playlists = last.playlists;
+--- a/src/player.hpp
++++ b/src/player.hpp
+@@ -9,7 +9,7 @@
+ #include <vector>
+ 
+ enum class Operation { Toggle, Stop, Previous, Next, Seek, Shuffle, Repeat, PlayId, PlayUri, Remove, Move,
+-    Append, PlayNext, Clear, ReplayGain, Update, PlayAlbum, PreviousOrRestart, Pause, Reopen, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
++    Append, PlayNext, Clear, ReplayGain, Update, PlayAlbum, PreviousOrRestart, Pause, Reopen, Details, OpenPlaylist, NewPlaylist, SaveQueue, RenamePlaylist,
+     DeletePlaylist, AddToPlaylist, RemoveFromPlaylist, MovePlaylistSong, PlayPlaylist };
+ struct Command {
+     Operation operation;
+--- /dev/null
++++ b/src/songinfo.hpp
+@@ -0,0 +1,186 @@
++#pragma once
++// What the screen about one song tells: the rows of its first two pages.
++#include "library.hpp"
++#include "playback.hpp"
++#include "text.hpp"
++
++#include <strings.h>
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <initializer_list>
++#include <string>
++#include <vector>
++
++struct InfoRow { std::string label, value; };
++
++struct SongInfo {
++    Song song;
++    int page = 0, artist = -1;  // The artist's place among the groups of the Library.
++    std::vector<InfoRow> rows[2];
++    mutable int limit = 0;  // How far the page can be scrolled, known when it is drawn.
++};
++
++namespace songinfo {
++inline std::string clock(unsigned seconds) {
++    char value[32];
++    if (seconds >= 3600) std::snprintf(value, sizeof value, "%u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
++    else std::snprintf(value, sizeof value, "%u:%02u", seconds / 60, seconds % 60);
++    return value;
++}
++inline std::string sizeText(std::uintmax_t bytes) {
++    std::string all = std::to_string(bytes);
++    for (int at = static_cast<int>(all.size()) - 3; at > 0; at -= 3) all.insert(static_cast<std::size_t>(at), ",");
++    char value[32];
++    std::snprintf(value, sizeof value, "%.1f MB", bytes / 1e6);
++    return std::string(value) + " (" + all + either(" バイト)", " bytes)");
++}
++// The bytes of the sound without the tags and pictures beside it, for the average bit rate.
++inline std::uintmax_t soundBytes(const std::string& path, std::uintmax_t size) {
++    std::ifstream file(path, std::ios::binary);
++    unsigned char h[8]{};
++    const auto at = [&](std::uintmax_t from, int count) {
++        file.clear();
++        file.seekg(static_cast<std::streamoff>(from));
++        return static_cast<bool>(file.read(reinterpret_cast<char*>(h), count));
++    };
++    const auto big = [&](int from, int count) {
++        std::uintmax_t value = 0;
++        for (int i = from; i < from + count; ++i) value = value << 8 | h[i];
++        return value;
++    };
++    const auto is = [&](int from, const char* name) { return std::memcmp(h + from, name, std::strlen(name)) == 0; };
++    std::uintmax_t start = 0;
++    if (at(0, 8) && is(0, "ID3")) {
++        const bool more = at(6, 4);
++        start = more ? 10 + ((h[0] & 127u) << 21 | (h[1] & 127u) << 14 | (h[2] & 127u) << 7 | (h[3] & 127u)) : 0;
++    }
++    if (at(start, 4) && is(0, "fLaC")) {
++        start += 4;
++        for (int i = 0; i < 1000 && at(start, 4); ++i) {
++            start += 4 + big(1, 3);
++            if (h[0] & 128) break;
++        }
++    } else if (at(0, 8) && (is(0, "RIFF") || is(0, "FORM"))) {
++        const bool riff = is(0, "RIFF");
++        std::uintmax_t from = 12;
++        for (int i = 0; i < 1000 && at(from, 8); ++i) {
++            const std::uintmax_t length = riff ? std::uintmax_t(h[7]) << 24 | h[6] << 16 | h[5] << 8 | h[4] : big(4, 4);
++            from += 8;
++            if (is(0, riff ? "data" : "SSND")) return from < size ? std::min(length, size - from) : size;
++            from += length + length % 2;
++        }
++    } else if (at(0, 8) && is(4, "ftyp")) {
++        std::uintmax_t from = 0, sound = 0;
++        for (int i = 0; i < 1000 && from < size && at(from, 8); ++i) {
++            const bool data = is(4, "mdat");
++            std::uintmax_t length = big(0, 4);
++            if (length == 0) length = size - from;
++            else if (length == 1) length = at(from + 8, 8) ? big(0, 8) : 0;
++            if (length < 8 || length > size - from) break;
++            if (data) sound += length - 8;
++            from += length;
++        }
++        return sound ? sound : size;
++    }
++    return start < size ? size - start : size;
++}
++// The tag as it stands in the file, the first of these names that has a value.
++inline std::string comment(const SongDetails& details, std::initializer_list<const char*> names) {
++    for (const char* name : names)
++        for (const auto& [key, value] : details.comments)
++            if (strcasecmp(key.c_str(), name) == 0 && !value.empty()) return value;
++    return {};
++}
++// "3/25". The second number is only there when the file has it.
++inline std::string numbered(unsigned number, const std::string& written, const std::string& total) {
++    if (!number) number = static_cast<unsigned>(std::strtoul(written.c_str(), nullptr, 10));
++    if (!number) return "—";
++    const auto slash = written.find('/');
++    auto all = std::strtoul(total.c_str(), nullptr, 10);
++    if (!all && slash != std::string::npos) all = std::strtoul(written.c_str() + slash + 1, nullptr, 10);
++    return std::to_string(number) + (all ? "/" + std::to_string(all) : "");
++}
++// R128 values are 1/256 dB and 5 dB below the level of ReplayGain, as MPD takes them.
++inline std::string gain(const std::string& value, const std::string& r128) {
++    char* end = nullptr;
++    const auto& from = value.empty() ? r128 : value;
++    double level = std::strtod(from.c_str(), &end);
++    if (from.empty() || end == from.c_str()) return {};
++    if (value.empty()) level = level / 256 + 5;
++    char text[32];
++    std::snprintf(text, sizeof text, "%+.2f dB", level);
++    return text;
++}
++inline std::string extension(const std::string& uri) {
++    const auto dot = uri.find_last_of("./");
++    if (dot == std::string::npos || uri[dot] != '.') return {};
++    auto name = uri.substr(dot + 1);
++    for (char& c : name) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
++    return name;
++}
++// The bits are only told where the file has a fixed number of them.
++inline std::string format(const std::string& uri, const Track* track) {
++    const auto name = extension(uri);
++    if (name.empty()) return "—";
++    if (!track || !track->rate) return name;
++    if (name == "M4A" || name == "MP4") return name + (track->bits ? " (ALAC)" : " (AAC)");
++    const bool fixed = name == "FLAC" || name == "WAV" || name == "AIFF" || name == "AIF";
++    return name + (fixed && track->bits ? " · " + std::to_string(track->bits) + "-bit" : "");
++}
++inline std::string rate(const Track* track) {
++    if (!track || !track->rate) return "—";
++    char value[32];
++    std::snprintf(value, sizeof value, "%.4f", track->rate / (track->dsd ? 125000.0 : 1000.0));
++    std::string text = value;
++    while (text.back() == '0') text.pop_back();
++    if (text.back() == '.') text.pop_back();
++    return text + (track->dsd ? " MHz" : " kHz");
++}
++
++// track is null for a song that the Library does not have; loaded tells that MPD has read the tags.
++inline void fill(SongInfo& info, const std::string& path, const Track* track, const SongDetails& details, bool loaded) {
++    const auto shown = [](const std::string& value) { return value.empty() ? std::string("—") : value; };
++    const auto& uri = info.song.uri;
++    std::error_code error;
++    const auto size = path.empty() ? 0 : std::filesystem::file_size(path, error);
++    const bool there = !path.empty() && !error;
++    const unsigned ms = track ? track->ms : 0;
++    info.rows[0] = {
++        {either("ファイル名", "File name"), uri.substr(uri.find_last_of('/') + 1)},
++        {either("ファイルパス", "File path"), path.empty() ? uri : path},
++        {either("ファイルサイズ", "File size"), there ? sizeText(size) : "—"},
++        {either("再生時間", "Length"), ms ? clock((ms + 500) / 1000) : "—"},
++    };
++    std::string bitrate = "—";
++    if (there && ms >= 100) bitrate = std::to_string(static_cast<long>(soundBytes(path, size) * 8.0 / ms + 0.5)) + either(" kbps (平均)", " kbps (average)");
++    const auto song = gain(comment(details, {"replaygain_track_gain"}), comment(details, {"R128_TRACK_GAIN"}));
++    const auto album = gain(comment(details, {"replaygain_album_gain"}), comment(details, {"R128_ALBUM_GAIN"}));
++    std::string level = song.empty() ? "" : either("曲 ", "Song ") + song;
++    if (!album.empty()) level += (level.empty() ? "" : " / ") + either("アルバム ", "Album ") + album;
++    if (level.empty()) level = loaded ? either("なし", "None") : "…";
++    std::string year = track ? track->date : "";
++    if (year.size() > 4 && std::all_of(year.begin(), year.begin() + 4, [](char c) { return c >= '0' && c <= '9'; })) year.resize(4);
++    info.rows[1] = {
++        {either("タイトル", "Title"), shown(track ? track->title : info.song.title)},
++        {either("アーティスト", "Artist"), shown(track ? track->artist : info.song.artist)},
++        {either("アルバム", "Album"), shown(track ? track->album : info.song.album)},
++        {either("アルバムアーティスト", "Album artist"), shown(track ? track->albumArtist : "")},
++        {either("ジャンル", "Genre"), shown(track ? track->genre : "")},
++        {either("年", "Year"), shown(year)},
++        {either("トラックナンバー", "Track number"),
++         numbered(track ? track->number : 0, comment(details, {"TRACKNUMBER", "TRACK"}), comment(details, {"TRACKTOTAL", "TOTALTRACKS"}))},
++        {either("ディスクナンバー", "Disc number"),
++         numbered(track ? track->disc : 0, comment(details, {"DISCNUMBER", "DISC"}), comment(details, {"DISCTOTAL", "TOTALDISCS"}))},
++        {either("ファイル形式", "File format"), format(uri, track)},
++        {either("ビットレート", "Bit rate"), bitrate},
++        {either("サンプリングレート", "Sample rate"), rate(track)},
++        {either("音量レベル (ReplayGain)", "ReplayGain"), level},
++    };
++}
++}
+--- a/src/text.hpp
++++ b/src/text.hpp
+@@ -43,15 +43,24 @@
+         {" (拡張子)", " (by extension)"},
+         // Button hints
+         {" 決定   L/R 画面", " Select   L/R Page"},
+-        {"   L2/R2 曲送り   X 停止", "   L2/R2 Track   X Stop"},
++        {"   L2/R2 曲送り   X 曲の情報", "   L2/R2 Track   X Info"},
+         {"   Y長押し お気に入り", "   Hold Y: Favorite"},
+-        {" 再生   Y 操作メニュー   Y+上下 曲順   X 停止", " Play   Y Menu   Y+Up/Down Move   X Stop"},
++        {" 再生   Y 操作メニュー   Y+上下 曲順   X 曲の情報", " Play   Y Menu   Y+Up/Down Move   X Info"},
+         {"   Y+上下 曲順", "   Y+Up/Down Move"},
+         {" 決定   ", " Select   "},
+         {" 戻る   L/R 画面", " Back   L/R Page"},
+         {" 戻る", " Back"},
+         {"   Y 操作メニュー", "   Y Menu"},
++        {"   X 曲の情報", "   X Info"},
+         {" 入力   ", " Enter   "},
++        // Information about a song
++        {" 戻る   ←/→ ページ   ↑/↓ スクロール   X長押し ファイル削除", " Back   ←/→ Page   ↑/↓ Scroll   Hold X: Delete File"},
++        {" 戻る   ←/→ ページ   X長押し ファイル削除", " Back   ←/→ Page   Hold X: Delete File"},
++        {"このファイルを削除しますか？", "Delete this file?"},
++        {"ファイルを削除する（元に戻せません）", "Delete the File (cannot be undone)"},
++        {"ファイルを削除しました", "File deleted"},
++        {"ファイルを削除できません", "Cannot delete the file"},
++        {"この曲だけのファイルがないため削除できません", "This song has no file of its own to delete"},
+         {" 取消   Y 文字種   START 決定", " Cancel   Y Characters   START OK"},
+         // Library and queue
+         {"音楽ライブラリ", "Music Library"},
+@@ -277,6 +286,9 @@
+     return found == english.end() ? japanese : found->second;
+ }
+ 
++// For a word that needs another English one than in the list above.
++inline std::string either(const char* japanese, const char* english) { return englishText ? english : japanese; }
++
+ // A number and what is counted, which English tells apart for one and many.
+ enum class Counted { Songs, Albums, Playlists };
+ inline std::string counted(std::size_t count, Counted what) {
+--- a/src/view.cpp
++++ b/src/view.cpp
+@@ -118,6 +118,16 @@
+     const auto* groups = libraryGroups(s);
+     return groups && row < static_cast<int>(groups->size()) ? &(*groups)[row] : nullptr;
+ }
++const Group* infoArtist(const Screen& s) {
++    if (!s.library.catalog || s.info.artist < 0) return nullptr;
++    const auto& artists = s.library.catalog->groups[Artists];
++    return s.info.artist < static_cast<int>(artists.size()) ? &artists[s.info.artist] : nullptr;
++}
++const Group* infoAlbum(const Screen& s, int row) {
++    const auto* artist = infoArtist(s);
++    if (!artist || row < 0 || row >= static_cast<int>(artist->albums.size())) return nullptr;
++    return &s.library.catalog->groups[Albums][artist->albums[row]];
++}
+ const Track* libraryTrack(const Screen& s, int row) {
+     if (!s.library.catalog || row < 0) return nullptr;
+     const auto& tracks = s.library.catalog->tracks;
+@@ -417,6 +427,19 @@
+         button({left + i * pitch, controlsY, pitch - (beside ? 4 : 8), 64}, controls[i], s.focus == i + 1,
+                s.simulated || p.connected, i == 1 && p.playing ? 5 : i == 4 && p.repeatOne ? RepeatOneIcon : i);
+ }
++void View::albumCover(const Screen& s, const Group& group, SDL_Rect image) {
++    box(image, panel);
++    const auto found = s.covers.find(group.cover);
++    if (found != s.covers.end() && found->second) {
++        Texture tex(SDL_CreateTextureFromSurface(renderer_, found->second.get()), SDL_DestroyTexture);
++        const auto dest = contain(found->second->w, found->second->h, image);
++        if (tex) SDL_RenderCopy(renderer_, tex.get(), nullptr, &dest);
++    } else {
++        const int inset = small_ ? 12 : 22, dot = small_ ? 4 : 6;
++        outline({image.x + inset, image.y + inset, image.w - 2 * inset, image.h - 2 * inset}, lineColor);
++        box({image.x + (image.w - dot) / 2, image.y + (image.h - dot) / 2, dot, dot}, accent);
++    }
++}
+ void View::rows(const Screen& s, const Playback& p) {
+     const int count = itemCount(s, p);
+     std::string header, detail;
+@@ -541,17 +564,7 @@
+             if (!group.folder.empty()) {
+                 const SDL_Rect image = small_ ? SDL_Rect{r.x + 6, r.y + 6, 48, 48} :
+                                                 SDL_Rect{r.x + 15, r.y + 10, 76, 76};
+-                box(image, panel);
+-                const auto found = s.covers.find(group.cover);
+-                if (found != s.covers.end() && found->second) {
+-                    Texture tex(SDL_CreateTextureFromSurface(renderer_, found->second.get()), SDL_DestroyTexture);
+-                    const auto dest = contain(found->second->w, found->second->h, image);
+-                    if (tex) SDL_RenderCopy(renderer_, tex.get(), nullptr, &dest);
+-                } else {
+-                    const int inset = small_ ? 12 : 22, dot = small_ ? 4 : 6;
+-                    outline({image.x + inset, image.y + inset, image.w - 2 * inset, image.h - 2 * inset}, lineColor);
+-                    box({image.x + (image.w - dot) / 2, image.y + (image.h - dot) / 2, dot, dot}, accent);
+-                }
++                albumCover(s, group, image);
+                 x = r.x + (small_ ? 64 : 114);
+                 width = small_ ? span - 74 : 1030;
+                 if (s.category == Recent && small_) note = tr(dateLabel(group.added)) + " · " + note;
+@@ -615,13 +628,15 @@
+     const std::string confirm = confirmButton(s), back = backButton(s);
+     std::string hint;
+     if (s.page == Page::Playing)
+-        hint = confirm + tr(" 決定   L/R 画面") + (s.simulated ? "" : tr("   L2/R2 曲送り   X 停止")) +
++        hint = confirm + tr(" 決定   L/R 画面") + (s.simulated ? "" : tr("   L2/R2 曲送り   X 曲の情報")) +
+                (s.simulated ? "" : tr("   Y長押し お気に入り"));
+     else if (s.page == Page::Queue)
+-        hint = confirm + tr(" 再生   Y 操作メニュー   Y+上下 曲順   X 停止");
++        hint = confirm + tr(" 再生   Y 操作メニュー   Y+上下 曲順   X 曲の情報");
+     else hint = confirm + tr(" 決定   ") + back + tr(" 戻る   L/R 画面") +
+                 (s.page == Page::Library ? tr("   Y 操作メニュー") : "") +
+-                (s.page == Page::Library && s.category == Playlists && !s.playlist.empty() ? tr("   Y+上下 曲順") : "");
++                (s.page == Page::Library && s.category == Playlists && !s.playlist.empty() ? tr("   Y+上下 曲順") : "") +
++                (s.page == Page::Library && (libraryTrack(s, s.focus) || (s.category == Playlists && !s.playlist.empty() && itemCount(s, p))) ?
++                 tr("   X 曲の情報") : "");
+     hint = named(s, hint);
+     if (small_) {
+         // One line has to do: anything worth telling takes the place of the button hints.
+@@ -629,6 +644,7 @@
+         text(told ? footer : hint, 12, height_ - 30, width_ - 24, Tiny, told ? accent : muted);
+     } else text(hint, 62, 1382, 1450, Tiny, muted);
+     if (s.overlay.kind == OverlayKind::None) return;
++    if (s.overlay.kind == OverlayKind::Info) { songInfo(s); return; }
+     if (small_) overlaySmall(s);
+     else overlay(s);
+ }
+@@ -711,6 +727,88 @@
+          x, y(356, 950), w, Tiny, s.overlay.warning.empty() ? muted : accent, 2);
+     text(hint, x, y(height_ - 38, 1194), w, Tiny, muted);
+ }
++// Three pages over the page below, which stays faintly visible: the file, its tags, and the
++// albums of its artist.
++void View::songInfo(const Screen& s) {
++    const auto& info = s.info;
++    const auto by = [&](int small, int large) { return small_ ? small : large; };
++    const int left = by(12, 62), span = width_ - 2 * left;
++    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
++    box({0, 0, width_, height_}, {6, 9, 14, 232});
++    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
++    const SDL_Rect bar{left, by(8, 44), span, by(40, 88)};
++    box(bar, accent);
++    const std::string names[]{either("ファイル", "File"), either("曲", "Song"), either("アーティスト", "Artist")};
++    const auto title = names[info.page] + "  " + std::to_string(info.page + 1) + " / 3";
++    const int barText = bar.y + by(3, 10);
++    text("<", bar.x + by(14, 30), barText, 60, Label, background);
++    text(title, bar.x + (span - measure(title, Label)) / 2, barText, span, Label, background);
++    text(">", bar.x + span - by(14, 30) - measure(">", Label), barText, 60, Label, background);
++    const int hintY = by(height_ - 30, 1382);
++    box({0, hintY - by(4, 70), width_, height_}, background);
++    const auto hint = [&](const std::string& words) { text(named(s, words), left, hintY, span, Tiny, muted); };
++
++    if (info.page == 2) {
++        hint(confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る   ←/→ ページ   X長押し ファイル削除"));
++        const auto* artist = infoArtist(s);
++        const int headY = bar.y + bar.h + by(6, 20), top = headY + by(34, 76);
++        if (!artist) { text(tr("項目がありません"), left, headY, span, Label, muted); return; }
++        const int count = static_cast<int>(artist->albums.size()), pitch = by(64, 113);
++        const auto many = counted(artist->albums.size(), Counted::Albums);
++        const int manyWidth = measure(many, Tiny);
++        text(groupName(artist->title, false), left, headY, span - manyWidth - by(12, 30), Label, textColor);
++        text(many, left + span - manyWidth, headY + by(4, 14), manyWidth + 8, Tiny, muted);
++        const int visible = std::max(1, (hintY - by(4, 20) - top) / pitch);
++        const int first = std::clamp(s.overlay.focus - visible / 2, 0, std::max(0, count - visible));
++        for (int i = first; i < std::min(first + visible, count); ++i) {
++            const auto& album = *infoAlbum(s, i);
++            const SDL_Rect r{left, top + (i - first) * pitch, span, by(60, 97)};
++            box(r, s.overlay.focus == i ? focusedColor : rowColor);
++            if (s.overlay.focus == i) outline(r, accent);
++            albumCover(s, album, small_ ? SDL_Rect{r.x + 6, r.y + 6, 48, 48} : SDL_Rect{r.x + 15, r.y + 10, 76, 76});
++            const int x = r.x + by(64, 114), width = span - by(74, 140);
++            text(groupName(album.title, false), x, r.y + by(0, 8), width, Body, textColor);
++            text(groupName(album.detail, false) + " · " + counted(album.tracks.size(), Counted::Songs), x, r.y + by(32, 58), width, Tiny, muted);
++        }
++        return;
++    }
++
++    hint(backButton(s) + tr(" 戻る   ←/→ ページ   ↑/↓ スクロール   X長押し ファイル削除"));
++    // A value that does not fit beside its name goes on below it.
++    struct Line { std::string label, value; bool below; };
++    std::vector<Line> lines;
++    const int inset = by(8, 24), room = span - 2 * inset - by(8, 20), gap = by(16, 40);
++    for (const auto& row : info.rows[info.page]) {
++        if (measure(row.label, Label) + gap + measure(row.value, Label) <= room) {
++            lines.push_back({row.label, row.value, false});
++            continue;
++        }
++        lines.push_back({row.label, "", false});
++        auto rest = validText(row.value, fonts_[Label].get());
++        for (int i = 0; i < 20 && !rest.empty(); ++i) {
++            auto line = fit(rest, Label, static_cast<int>((room - gap) * density_), false);
++            if (line.part.empty()) break;
++            lines.push_back({"", line.part, true});
++            rest = std::move(line.rest);
++        }
++    }
++    const int top = bar.y + bar.h + by(8, 30), pitch = by(36, 74), count = static_cast<int>(lines.size());
++    const int visible = std::max(1, (hintY - by(4, 20) - top) / pitch);
++    info.limit = std::max(0, count - visible);
++    const int first = std::clamp(s.overlay.focus, 0, info.limit);
++    for (int i = first; i < std::min(first + visible, count); ++i) {
++        const auto& line = lines[i];
++        const int y = top + (i - first) * pitch;
++        text(line.label, left + inset, y, room, Label, accent);
++        text(line.value, line.below ? left + inset + gap : left + inset + room - measure(line.value, Label), y, room, Label, textColor);
++    }
++    if (info.limit) {
++        const SDL_Rect rail{left + span - by(4, 10), top, by(4, 10), visible * pitch};
++        box(rail, lineColor);
++        const int length = std::max(by(20, 60), rail.h * visible / count);
++        box({rail.x, rail.y + (rail.h - length) * first / info.limit, rail.w, length}, accent);
++    }
++}
+ void View::overlaySmall(const Screen& s) {
+     const auto& o = s.overlay;
+     const std::string confirm = confirmButton(s), back = backButton(s);
+@@ -730,7 +828,8 @@
+         }
+     };
+     if (o.kind == OverlayKind::Menu) {
+-        list(52, hintY - 4);
++        text(o.value, left, 50, span, Label, accent, 4);
++        list(o.value.empty() ? 52 : 190, hintY - 4);
+         text(confirm + tr(" 決定   ") + back + tr(" 戻る"), left, hintY, span, Tiny, muted);
+         return;
+     }
+@@ -770,8 +869,10 @@
+     if (o.kind == OverlayKind::Menu) {
+         const int count = static_cast<int>(o.items.size());
+         const int first = rowStart(o.focus, count);
++        text(o.value, 174, 300, 1242, Label, accent, 4);
++        const int top = o.value.empty() ? 309 : 620;
+         for (int i = first; i < std::min(first + 8, count); ++i)
+-            button({174, 309 + (i - first) * 101, 1242, 82},
++            button({174, top + (i - first) * 101, 1242, 82},
+                    o.items[i], i == o.focus, true, -1);
+         text(confirm + tr(" 決定   ") + back + tr(" 戻る"), 174, 1194, 1190, Tiny, muted);
+         return;
+--- a/src/view.hpp
++++ b/src/view.hpp
+@@ -4,6 +4,7 @@
+ #include "library.hpp"
+ #include "output.hpp"
+ #include "playback.hpp"
++#include "songinfo.hpp"
+ #include "transfer.hpp"
+ 
+ #include <array>
+@@ -13,7 +14,7 @@
+ #include <vector>
+ 
+ enum class Page { Playing, Library, Queue, Settings };
+-enum class OverlayKind { None, Menu, Name, ReplayGain, Transfer };
++enum class OverlayKind { None, Menu, Name, ReplayGain, Transfer, Info };
+ struct Overlay {
+     OverlayKind kind = OverlayKind::None;
+     std::string title, value, composition, warning;
+@@ -43,6 +44,7 @@
+     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;
+     std::string playlist, notice;
+     Overlay overlay;
++    SongInfo info;
+     LibraryState library;
+     OutputState output;
+     TransferState transfer;
+@@ -59,6 +61,9 @@
+ const std::vector<Group>* libraryGroups(const Screen& screen);
+ const Group* currentGroup(const Screen& screen);
+ const Group* groupAt(const Screen& screen, int row);
++// The artist of the song whose information is open, and one of the artist's albums.
++const Group* infoArtist(const Screen& screen);
++const Group* infoAlbum(const Screen& screen, int row);
+ const Track* libraryTrack(const Screen& screen, int row);
+ int rowStart(int focus, int size);
+ int itemCount(const Screen& screen, const Playback& playback);
+@@ -94,6 +99,8 @@
+     void playingSmall(const Screen&, const Playback&, const Art&);
+     void overlaySmall(const Screen&);
+     void transfer(const Screen&);
++    void songInfo(const Screen&);
++    void albumCover(const Screen&, const Group&, SDL_Rect image);
+ 
+     SDL_Renderer* renderer_;
+     std::string fontPath_;

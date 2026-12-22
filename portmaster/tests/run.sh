@@ -9,7 +9,7 @@ mkdir "$2"
 out=$(cd "$2" && pwd)
 # The parts do not depend on each other, so each runs in a container of its own, at once.
 pids=()
-parts=(scenarios browse transfer plumos zyperos knulli rocknix)
+parts=(info scenarios browse transfer plumos zyperos knulli rocknix)
 for part in "${parts[@]}"; do
   mkdir "$out/$part"
   docker run --rm --init --network none --user "$(id -u):$(id -g)" -e HOME=/tmp/home \

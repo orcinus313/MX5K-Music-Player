@@ -763,9 +763,9 @@ def launch():
     return process
 
 
-def restarted():
-    """After a folder was chosen in Settings, the launcher has started everything again."""
-    before = processes().get("gkd-dap-ui.real")
+def restarted(before):
+    """After a folder was chosen in Settings, the launcher has started everything again. before is
+    the player's process from before the button, as the new one may be there already."""
     wait_for(lambda: "Player exit code: 3" in (PORT / "log-old.txt").read_text(errors="replace")
              if (PORT / "log-old.txt").exists() else False, "restart")
     wait_for(lambda: processes().get("gkd-dap-ui.real") not in (None, before) and sockets(), "player again")
@@ -933,7 +933,7 @@ def scenarios():
     pad("+a")
     time.sleep(1)
     pad("-a")
-    # X and Y have changed places too: holding X marks the song, and Y stops it.
+    # X and Y have changed places too: holding X marks the song, and Y tells about it.
     stored = CONF / "favorites"
 
     def marked():
@@ -952,7 +952,10 @@ def scenarios():
     assert status()["state"] == "play"
     screenshot("05-playing-swapped")
     press("y")
-    wait_for(lambda: status()["state"] == "stop", "stop with the swapped button", 5)
+    screenshot("05-info-swapped")
+    press("y")
+    assert status()["state"] == "play", "no button stops the music by itself any more"
+    mpd("stop")
     press("leftshoulder", "leftshoulder", "x")
     screenshot("05-queue-menu-swapped")
     press("a", "rightshoulder", "b")
@@ -1490,14 +1493,16 @@ def zyperos():
     press(*["dpdown"] * row(WORK / "roms", "ROMS"), "a", *["dpdown"] * row(roms, "その他"), "a")
     screenshot("59-music-folder-open")
     (PORT / "log-old.txt").unlink(missing_ok=True)
+    before = processes().get("gkd-dap-ui.real")
     press("a")
-    restarted()
+    restarted(before)
     assert store.read_text() == f"{other}\n" and f"Music folder: {other}" in (PORT / "log.txt").read_text()
     assert files() == {"曲.flac"}, files()
     passed("music folder chosen in Settings")
     (PORT / "log-old.txt").unlink()
+    before = processes().get("gkd-dap-ui.real")
     press("leftshoulder", *["dpdown"] * 7, "a", "a")
-    restarted()
+    restarted(before)
     assert not store.exists() and files() == songs, files()
     passed("music folder back to automatic")
     pad("+back", "+start")
@@ -1628,7 +1633,9 @@ def knulli():
                      f' echo "Volume: front-left: 9830 / $(cat {volume})% / -49.43 dB,   front-right: 9830 /  99% / 0 dB"; exit 0',
             "aplay": f'cat > /dev/null; [ ! -e {system}/busy ]',
             "amixer": f'case "$*" in "-c 0 cget name=\'digital volume\'") echo "  ; type=INTEGER,access=rw---R--,values=1,min=0,max=63,step=0";'
-                      f' echo "  : values=$(cat {chip})" ;; "-q -c 0 cset name=\'digital volume\' "*) echo "$6" > {chip} ;; *) exit 1 ;; esac',
+                      f' echo "  : values=$(cat {chip})" ;; "-q -c 0 cset name=\'digital volume\' "*) echo "$6" > {chip} ;;'
+                      f' "-q -c 0 cset name=\'HpSpeaker Switch\' on") echo 1 > {chip}.speaker ;;'
+                      f' "-q -c 0 cset name=\'LINEOUT Switch\' on") echo 1 > {chip}.lineout ;; *) exit 1 ;; esac',
             "knulli-audio": f'case "$1" in getSystemVolume) [ -e {system}/silent ] || cat {volume} ;; setSystemVolume) echo "$2" > {volume} ;; esac',
             "knulli-brightness": f'case "$1" in dispoff) echo 60 > {dark} ;; dispon) [ ! -e {system}/stuck ] || sleep 60; rm -f {dark} ;; esac'}.items():
         (tools / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n{body}\n')
@@ -1671,8 +1678,10 @@ def knulli():
     screenshot("30-knulli-tracks")
     press("b")
     wait_for(lambda: status()["state"] == "play", "playback with the A button", 10)
-    press("y")
-    wait_for(lambda: status()["state"] == "stop", "stop with the X button", 5)
+    time.sleep(0.5)
+    # Over the information, left and right leave the play button of Now Playing chosen.
+    press("y", "dpright", "dpright", "y", "b")
+    wait_for(lambda: status()["state"] == "pause", "information with the X button", 5)
     passed("knulli: buttons as they are printed")
 
     for rate, expected in ((44100, 44100), (48000, 48000), (88200, 44100), (96000, 96000), (64000, 32000)):
@@ -1903,8 +1912,33 @@ def knulli():
     (tools / "wpctl").chmod(0o755)
     log.write_text("")
     kept.unlink()  # The volumes that the player remembers from KNULLI would come first.
+    switch, lineout = Path(f"{chip}.speaker"), Path(f"{chip}.lineout")
+    assert not switch.exists() and not lineout.exists(), "KNULLI's speaker is KNULLI's"
+    # MustardOS turns the speaker off only when the plug moves; here the headphones are in already.
+    # On the TrimUI handhelds it is the line of the amplifier that counts.
+    switch.write_text("1\n")
+    lineout.write_text("1\n")
+    (cable / "state").write_text("1\n")
+    line, board = system / "sys/class/gpio/gpio230/value", system / "opt/muos/device/config/board/name"
+    for file, content in ((line, "1\n"), (board, "tui-brick")):
+        file.parent.mkdir(parents=True)
+        file.write_text(content)
+    os.environ["GKDMUSIC_MUOS_ROOT"] = str(system)
     process = launch()
     chip_at(24)  # 35% is -27.4 dB, 24 times 1.16 dB.
+    # Each of the two switches turns the amplifier on when the sound starts.
+    wait_for(lambda: switch.read_text() == lineout.read_text() == "0\n", "speaker off with headphones in at the start", 5)
+    wait_for(lambda: line.read_text() == "0\n", "amplifier off with headphones in at the start", 5)
+    line.write_text("1\n")  # The system does this when it wakes.
+    wait_for(lambda: line.read_text() == "0\n", "amplifier off again after the system turned it on", 5)
+    (cable / "state").write_text("0\n")
+    wait_for(lambda: switch.read_text() == lineout.read_text() == "1\n", "speaker on without headphones", 5)
+    wait_for(lambda: line.read_text() == "1\n", "amplifier on without headphones", 5)
+    line.write_text("0\n")  # Without headphones the line is left to the system.
+    time.sleep(0.5)
+    assert line.read_text() == "0\n", "the player turned the amplifier on by itself"
+    line.write_text("1\n")
+    passed("muos: the speaker follows the headphones")
     text = (PORT / "log.txt").read_text()
     assert "Sound: ALSA chip" in text and "system volume 35" in text, text
     assert "pactl suspend-sink" in log.read_text(), log.read_text()
@@ -1914,11 +1948,12 @@ def knulli():
     mpd(f'add "{songs.name}/96000.flac"')
     mpd("play")
     wait_for(lambda: sound.stat().st_size > size + 200000, "sound on muOS", 15)
-    assert "error" not in status() and set(rates.read_text().split()) == {"96000"}, rates.read_text()
+    assert "error" not in status() and rates.read_text().split()[-1] == "96000", rates.read_text()
     passed("muos: the songs reach the chip")
     # After a sleep the chip fails, and MustardOS's sound server holds it for some seconds: the
     # player resumes by itself once the chip is free, and never goes through the server.
-    lost, busy = Path(f"{sound}.lost"), Path(f"{sound}.busy")
+    lost, busy, fast = (Path(f"{sound}.{name}") for name in ("lost", "busy", "fast"))
+    assert not fast.exists()
     busy.touch()
     lost.touch()
     wait_for(lambda: status()["state"] == "pause" and "error" in status(), "output error on muOS", 15)
@@ -1930,8 +1965,27 @@ def knulli():
     wait_for(lambda: status()["state"] == "play" and sound.stat().st_size > size + 100000, "resumed by itself", 20)
     assert "Using" not in (PORT / "log.txt").read_text(), (PORT / "log.txt").read_text()
     passed("muos: playing again by itself once the chip is free")
+    # With the chip free at once, for songs of both families: the clock is wrong after the sleep.
+    for rate in (44100, 48000):
+        mpd("clear")
+        mpd(f'add "{songs.name}/{rate}.flac"')
+        mpd("play")
+        wait_for(lambda: status().get("audio", "").startswith(f"{rate}:"), "song before the sleep", 10)
+        time.sleep(0.5)
+        lost.touch()
+        wait_for(lambda: "x" in Path(f"{sound}.clock").read_text(), "sleep", 10)
+        lost.unlink()
+        size = sound.stat().st_size
+        wait_for(lambda: status()["state"] == "play" and sound.stat().st_size > size + 100000, "music after the sleep", 20)
+        assert not fast.exists(), f"{rate} Hz with the wrong clock after a sleep"
+    passed("muos: the right tempo after a sleep")
+    (cable / "state").write_text("1\n")
+    wait_for(lambda: line.read_text() == switch.read_text() == lineout.read_text() == "0\n", "speaker off with headphones", 5)
     pad("+back", "+start")
     assert_clean_knulli(process, "muos-chip", remembered)
+    assert line.read_text() == "1\n", "the amplifier is left as it was found"
+    assert switch.read_text() == lineout.read_text() == "1\n", "the speaker would stay silent"
+    (cable / "state").write_text("0\n")
     assert chip.read_text() == "0\n" and "knulli-audio" not in log.read_text(), log.read_text()
     # MustardOS 2606 let go of the chip after about ten seconds.
     (system / "busy").touch()
@@ -1947,6 +2001,7 @@ def knulli():
     (system / "busy").touch()
     server("muos-chip-busy")
     (system / "busy").unlink()
+    del os.environ["GKDMUSIC_MUOS_ROOT"]
     (tools / "wpctl").unlink()
     shutil.rmtree(songs)
 
@@ -2034,16 +2089,22 @@ set_setting() {{ sed -i "/^$1=/d" {stored}; echo "$1=$2" >> {stored}; }}
 
     # The button with A on it is SDL's "b", X is its "y". Library > All tracks > first row.
     press("rightshoulder", "dpdown", "b")
+    # The page shows the song, and buttons work, before a slow card has stored anything.
+    slow = Path(f"{PAD}.slow")
+    slow.touch()
     press("b")
     wait_for(lambda: status()["state"] == "play", "playback with the A button", 10)
-    press("y")
-    wait_for(lambda: status()["state"] == "stop", "stop with the X button", 5)
+    time.sleep(0.5)
+    # Over the information, left and right leave the play button of Now Playing chosen.
+    press("y", "dpright", "dpright", "y", "b")
+    wait_for(lambda: status()["state"] == "pause", "information with the X button", 5)
+    slow.unlink()
     # Another gamepad beside it keeps its names.
     identity.write_text("045e 028e\n")
     press("a")
     wait_for(lambda: status()["state"] == "play", "playback with another gamepad", 10)
-    press("x")
-    wait_for(lambda: status()["state"] == "stop", "stop with another gamepad", 5)
+    press("x", "dpright", "dpright", "x", "a")
+    wait_for(lambda: status()["state"] == "pause", "information with another gamepad", 5)
     pad("+back", "+start")
     assert_clean(process, "rocknix-exit")
     left = subprocess.run(["pgrep", "-af", "pactl subscribe|MX5K Music Player.sh"], capture_output=True, text=True).stdout
@@ -2220,7 +2281,122 @@ def assert_clean_knulli(process, label, remembered):
 
 
 # Each part starts from a new installation and can run by itself.
-PARTS = {"scenarios": scenarios, "browse": browsing, "transfer": transfer, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
+def info():
+    """X tells about the chosen song, and held for three seconds it asks whether to delete the file."""
+    album = [f"情報A/{i} 曲.{ext}" for i, ext in enumerate(("flac", "mp3", "m4a", "opus"), 1)]
+    codecs = {"flac": ["-c:a", "flac"], "mp3": ["-c:a", "libmp3lame", "-b:a", "192k"], "m4a": ["-c:a", "aac"], "opus": ["-c:a", "libopus"]}
+    for i, uri in enumerate(album, 1):
+        ext = uri.rsplit(".", 1)[1]
+        extra = {"flac": ["TRACKTOTAL=25", "DISCTOTAL=2"], "opus": ["R128_TRACK_GAIN=-1280", "R128_ALBUM_GAIN=-2560"]}.get(ext, [])
+        if ext != "opus":
+            extra = extra + ["replaygain_track_gain=-8.80 dB", "replaygain_album_gain=-7.5 dB", "replaygain_track_peak=0.98"]
+        extra += ["disc=1" if ext in ("flac", "opus") else "disc=1/2", "date=2022-05-01", "album_artist=合奏団", "composer=作曲者"]
+        tone(MUSIC / uri, 300 + 50 * i, *codecs[ext], *[word for item in extra for word in ("-metadata", item)],
+             title=f"曲 {i}", album="情報の試験", artist="奏者甲" if i % 2 else "奏者乙", genre="Game",
+             track=i if ext in ("flac", "opus") else f"{i}/25", seconds=30, art=WORK / "cover.jpg" if ext in ("flac", "mp3") else None)
+    long = "情報B/とても長い名前のファイル " + "あいうえお" * 12 + ".flac"
+    tone(MUSIC / long, 700, "-c:a", "flac", title="長い名前", album="別の盤", artist="奏者甲")
+    process = launch()
+
+    def queue():
+        return [row.split(":", 1)[1].removeprefix("file: ") for row in mpd("playlist")]
+
+    def playing(uri):
+        wait_for(lambda: (status()["state"], status("currentsong").get("file")) == ("play", uri), f"play {uri}", 8)
+
+    def hold_x(seconds):
+        pad("+x")
+        time.sleep(seconds - 0.5)
+        pad("-x")
+
+    def comments(uri):
+        return {key.lower(): value for key, value in (row.split(": ", 1) for row in mpd(f'readcomments "{uri}"'))}
+
+    found = [comments(uri) for uri in album]
+    assert found[0]["tracktotal"] == "25" and found[0]["disctotal"] == "2", found[0]
+    assert found[1]["track"] == "2/25" and found[1]["disc"] == "1/2", found[1]
+    assert found[2]["track"] == "3/25" and found[2]["disc"] == "1/2", found[2]
+    assert found[3]["r128_track_gain"] == "-1280", found[3]
+    assert all(one["replaygain_track_gain"] == "-8.80 dB" for one in found[:2]), found  # ffmpeg writes none to M4A.
+    passed("totals and ReplayGain values are read from the tags")
+
+    # From the queue, for each kind of file.
+    for uri in (*album, long):
+        mpd(f'add "{uri}"')
+    mpd('save "削除の試験"')
+    mpd("play 0")
+    time.sleep(1)
+    press("rightshoulder", "rightshoulder")
+    for i, name in enumerate(("flac", "mp3", "m4a", "opus", "long")):
+        press("x")
+        time.sleep(1)
+        screenshot(f"60-info-{name}-file")
+        press("dpright")
+        screenshot(f"61-info-{name}-tags")
+        press("b", "dpdown")
+    assert status()["state"] == "play" and queue() == [*album, long], "X only tells"
+    passed("X tells about a song")
+
+    # The last page leads to the album in the Library, with the songs of others too.
+    press("leftshoulder", "leftshoulder", "x", "dpleft")
+    time.sleep(2)
+    screenshot("62-info-artist")
+    press("a")
+    time.sleep(1)
+    screenshot("63-album-from-info")
+    mpd("clear")
+    press("dpdown", "a")
+    playing(album[1])
+    assert queue() == album, queue()
+    passed("an album is opened from the information")
+
+    press("rightshoulder")
+    file = MUSIC / album[1]
+    hold_x(2)
+    screenshot("64-info-after-two-seconds")
+    press("x")
+    hold_x(3.5)
+    screenshot("65-delete-question")
+    press("a")
+    time.sleep(1)
+    assert file.exists() and queue() == album, "cancel is chosen first"
+    pad("+x")
+    press("dpdown", "dpup")  # Other buttons in between make it do nothing.
+    time.sleep(3)
+    pad("-x")
+    press("x")  # Opens the information, and closes nothing else.
+    screenshot("66-hold-interrupted")
+    assert file.exists()
+    hold_x(3.5)  # From the information as well.
+    press("dpdown", "a")
+    wait_for(lambda: not file.exists(), "the file is deleted", 5)
+    screenshot("67-deleted")
+    playing(album[2])
+    rest = [album[0], *album[2:]]
+    wait_for(lambda: queue() == rest, "the queue without the deleted song", 10)
+    wait_for(lambda: album[1] not in files(), "the library without the deleted song", 10)
+    assert all((MUSIC / uri).exists() for uri in (*rest, long))
+    time.sleep(3)
+    screenshot("68-album-stays-open")
+    press("dpdown", "a")
+    playing(album[3])
+    assert queue() == rest, queue()
+    passed("holding X deletes the file after a confirmation")
+
+    # The playlist still names the deleted file, and plays without it.
+    press("rightshoulder", "b", "b", "b", "x", *["dpdown"] * 5, "a", "a")
+    time.sleep(1)
+    screenshot("69-playlist-with-deleted")
+    press("a")
+    playing(album[0])
+    assert queue()[-4:] == [album[0], album[2], album[3], long], queue()
+    mpd('rm "削除の試験"')
+    passed("a playlist plays without a deleted file")
+    pad("+back", "+start")
+    assert_clean(process, "info")
+
+
+PARTS = {"info": info, "scenarios": scenarios, "browse": browsing, "transfer": transfer, "plumos": plumos, "zyperos": zyperos, "knulli": knulli, "rocknix": rocknix}
 
 if __name__ == "__main__":
     main()

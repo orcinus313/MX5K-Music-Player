@@ -1,6 +1,6 @@
 // Test-only preload: turns "+name" and "-name" lines from a FIFO into gamepad events, and
 // the file TEST_CHIP into the mixer control "digital volume" of the sound chip, with
-// "Headphone Volume" in a second file beside it.
+// "Headphone Volume", "HpSpeaker Switch" and "LINEOUT Switch" in files beside it.
 #include <SDL.h>
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <sys/types.h>
 #include <thread>
 #include <unistd.h>
+#include <time.h>
 
 #include <sound/asound.h>
 
@@ -29,9 +30,9 @@ extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
         readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), path, sizeof path - 1) > 0 && std::strstr(path, "/controlC0")) {
         if (request == SNDRV_CTL_IOCTL_ELEM_LIST) {
             auto* all = static_cast<snd_ctl_elem_list*>(data);
-            const char* names[] = {"DAC Swap", "digital volume", "Headphone Volume"};
-            all->count = 3;
-            all->used = std::min(all->space, 3u);
+            const char* names[] = {"DAC Swap", "digital volume", "Headphone Volume", "HpSpeaker Switch", "LINEOUT Switch"};
+            all->count = 5;
+            all->used = std::min(all->space, 5u);
             for (unsigned i = 0; i < all->used; ++i) {
                 all->pids[i].numid = 3 + i;
                 std::strcpy(reinterpret_cast<char*>(all->pids[i].name), names[i]);
@@ -43,13 +44,23 @@ extern "C" int ioctl(int fd, unsigned long request, ...) noexcept {
             return 0;
         }
         auto* value = static_cast<snd_ctl_elem_value*>(data);
-        if (value->id.numid != 4 && value->id.numid != 5) return -1;
-        const std::string file = value->id.numid == 4 ? chip : std::string(chip) + ".headphones";
+        if (value->id.numid < 4 || value->id.numid > 7) return -1;
+        const std::string file = value->id.numid == 4 ? chip : std::string(chip) + (value->id.numid == 5 ? ".headphones" : value->id.numid == 6 ? ".speaker" : ".lineout");
         if (request == SNDRV_CTL_IOCTL_ELEM_READ) std::ifstream(file) >> value->value.integer.value[0];
         else std::ofstream(file) << value->value.integer.value[0] << '\n';
         return 0;
     }
     return static_cast<int>(syscall(SYS_ioctl, fd, request, data));
+}
+
+// With the file "<TEST_PAD>.slow" the card takes eight seconds to store a file.
+extern "C" int fsync(int fd) {
+    const char* path = std::getenv("TEST_PAD");
+    if (path && access((std::string(path) + ".slow").c_str(), F_OK) == 0) {
+        timespec wait{8, 0};
+        nanosleep(&wait, nullptr);
+    }
+    return static_cast<int>(syscall(SYS_fsync, fd));
 }
 
 // The file "<TEST_PAD>.id" makes the gamepad of these events one with that vendor and product.

@@ -1,0 +1,16 @@
+A song chosen from the list of all songs is remembered in a file. Writing it no longer waits until
+the card has stored it, which held up the player's thread before the page showed the song.
+
+--- a/src/player.cpp
++++ b/src/player.cpp
+@@ -331,7 +331,9 @@
+         singleId = id;
+         if (uri == single) return;
+         single = std::move(uri);
+-        if (!singleFile_.empty()) replaceFile(singleFile_, single + "\n");
++        // Without waiting for the card, which can take seconds: the page would not show the song and
++        // buttons would do nothing meanwhile. After a flat battery the name may be missing, no more.
++        if (!singleFile_.empty()) std::ofstream(singleFile_, std::ios::trunc) << single << '\n';
+     };
+     // MPD pauses with an error when the sound output fails, and waits to be resumed. After a sleep,
+     // the system may hold the sound chip for some seconds. Where the launcher asks for it, the

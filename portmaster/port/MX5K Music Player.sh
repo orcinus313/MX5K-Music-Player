@@ -221,6 +221,25 @@ if [ -n "$CHIP" ]; then
   fallback_device \"default\""
   # MPD pauses when the chip fails, for example when the system holds it after a sleep.
   export GKDMUSIC_RESUME_AFTER_ERROR=1
+  # MustardOS turns the speaker off only when headphones go in, not for those already in.
+  if [ -z "$KNULLI" ]; then
+    # Either of these turns the speaker on when the sound starts.
+    export GKDMUSIC_SPEAKER_SWITCH="HpSpeaker Switch,LINEOUT Switch"
+    # Where the driver leaves the line of the amplifier to MustardOS, its S80 script turns it on after
+    # each sleep, whatever is in the socket. The number is from there.
+    muos="$GKDMUSIC_MUOS_ROOT/opt/muos/device/config"
+    line=$(cat "$muos/audio/speaker_gpio" 2>/dev/null)
+    case "$line$(cat "$muos/board/name" 2>/dev/null)" in tui-*) line=230 ;; esac
+    if [ -n "$line" ] && [ -w "$GKDMUSIC_MUOS_ROOT/sys/class/gpio/gpio$line/value" ]; then
+      export GKDMUSIC_SPEAKER_LINE="$GKDMUSIC_MUOS_ROOT/sys/class/gpio/gpio$line/value"
+      echo "Speaker amplifier: line $line is $(cat "$GKDMUSIC_SPEAKER_LINE")"
+    else
+      echo "Speaker amplifier: no line (${line:-none}, $(cat "$muos/board/name" 2>/dev/null))"
+    fi
+    # After a sleep the chip's clock is wrong until a rate of the other family was chosen.
+    OUTPUT="$OUTPUT
+  switch_clock \"yes\""
+  fi
   SOUND=(--alsa --chip-volume "0:digital volume:$CHIP_FULL" --chip-store "$CONFDIR/chip-volumes"
     --headphone-gain "Headphone Volume:3"  # As in KNULLI's trimui-volume-attenuate.
     --start-volume "${SYSTEM_VOLUME:-50}")
@@ -454,6 +473,11 @@ cleanup() {
   # moved the system's volume.
   if [ -n "$CHIP" ]; then
     amixer -q -c 0 cset "$CHIP_CONTROL" "$CHIP_FULL" >/dev/null && rm -f "$CHIP_KEPT"
+    # MustardOS has them on, and stores them when it shuts down: left off, the speaker would stay silent.
+    if [ -n "$GKDMUSIC_SPEAKER_SWITCH" ]; then
+      amixer -q -c 0 cset "name='LINEOUT Switch'" on >/dev/null
+      amixer -q -c 0 cset "name='HpSpeaker Switch'" on >/dev/null
+    fi
     [ -n "$KNULLI" ] && [ -n "$SYSTEM_VOLUME" ] && knulli-audio setSystemVolume "$SYSTEM_VOLUME" >/dev/null
   fi
   if [ -n "$VOLUME_BEFORE" ] && [ -w "$VOLUME_FILE" ]; then

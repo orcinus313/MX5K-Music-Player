@@ -42,7 +42,7 @@ may hold the sound chip for some seconds.
              if (command.operation == Operation::PlayNext && mpd_status_get_random(status.get())) {
                  message = "次の曲を指定するにはシャッフルを解除してください";
                  continue;
-@@ -411,6 +428,25 @@
+@@ -411,6 +428,28 @@
              disconnected();
              continue;
          }
@@ -54,10 +54,13 @@ may hold the sound chip for some seconds.
 +            if (!wantPlay || state != MPD_STATE_PAUSE || !mpd_status_get_error(status.get())) {
 +                resumeUntil = {};
 +            } else if (resumeUntil == std::chrono::steady_clock::time_point{}) {
++                // At once: MustardOS plays a sound through its server soon after waking, and
++                // the server keeps the chip for some seconds after that.
 +                resumeUntil = now + 60s;
-+                nextResume = now + 2s;
-+            } else if (now < resumeUntil && now >= nextResume) {
-+                nextResume = now + 2s;
++                nextResume = now;
++            }
++            if (resumeUntil != std::chrono::steady_clock::time_point{} && now < resumeUntil && now >= nextResume) {
++                nextResume = now + 1s;
 +                if (!mpd_run_clearerror(c) || !mpd_run_pause(c, false)) {
 +                    if (!mpd_connection_clear_error(c)) { disconnected(); continue; }
 +                }

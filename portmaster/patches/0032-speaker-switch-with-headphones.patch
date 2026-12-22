@@ -1,0 +1,34 @@
+Where the launcher names it (GKDMUSIC_SPEAKER_SWITCH), turn the switch of the speaker's
+amplifier with the headphone socket while the player takes the sound chip. MustardOS turns it
+only when the plug moves, so a player started with headphones in played on the speaker.
+
+--- a/src/sound.hpp
++++ b/src/sound.hpp
+@@ -597,9 +597,13 @@
+             if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0) list.used = 0;
+         }
+         const auto colon = headphones.rfind(':');
++        // The switch of the speaker's amplifier, where the firmware turns it only when the plug
++        // moves (MustardOS): a player started with headphones in would play on the speaker.
++        const char* speakerSwitch = std::getenv("GKDMUSIC_SPEAKER_SWITCH");
+         for (unsigned i = 0; i < std::min<std::size_t>(list.used, ids.size()); ++i) {
+             const std::string found = reinterpret_cast<const char*>(ids[i].name);
+             if (found == name) numid_ = ids[i].numid;
++            if (speakerSwitch && found == speakerSwitch) speaker_ = ids[i].numid;
+             if (colon != std::string::npos && found == headphones.substr(0, colon)) {
+                 amplifier_ = ids[i].numid;
+                 standard_ = std::atoi(headphones.c_str() + colon + 1);
+@@ -653,10 +657,13 @@
+         // speaker that is left alone.
+         route_ = route;
+         if (amplifier_ && route == 1) set(amplifier_, std::max(0, standard_ - headphoneBoost));
++        // Off at the first contact of a plug, on only when the socket is known to be empty.
++        if (speaker_ && (route == 1 || headphones == 0)) set(speaker_, route == 1 ? 0 : 1);
+         if (changed_ && now - since_ > std::chrono::seconds(2)) keep();
+     }
+ 
+ private:
++    unsigned speaker_ = 0;
+     void set(unsigned numid, int want) const {
+         snd_ctl_elem_value value{};
+         value.id.numid = numid;

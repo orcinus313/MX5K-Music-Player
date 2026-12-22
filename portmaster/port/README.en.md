@@ -10,7 +10,7 @@ Put the ZIP, without unpacking it, in `roms/ports/autoinstall` and start PortMas
 
 If you used the earlier version, called GKD Music Player, install the new one and start it. The first start copies the library, queue, playlists, favorites and settings from `gkdmusic/conf` to `mx5kmusic/conf`. Once you have checked that it works, delete `GKD Music Player.sh` and the `gkdmusic` folder from `roms/ports`.
 
-Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them. On a device with Wi-Fi you can also send songs from the browser of a computer or phone (see "Sending songs over Wi-Fi" below).
+Put your music in `roms/music`. To use another folder, copy `mx5kmusic/config.example.ini` to `mx5kmusic/conf/config.ini` and set `MUSIC_DIR` to its absolute path. The player only reads your music files and never changes them, unless you delete one by holding X. On a device with Wi-Fi you can also send songs from the browser of a computer or phone (see "Sending songs over Wi-Fi" below).
 
 On plumOS and ZyperOS (GKD Pixel2), the music folder is `Music` at the top of the card. If `Music` holds no songs and `roms/music` (`Roms/music` on ZyperOS) does, that folder is used instead. If both hold songs, only `Music` is used. To install by hand, use `roms/ports` (`Roms/Ports` on ZyperOS).
 
@@ -44,7 +44,8 @@ Buttons are named as printed on the device.
 | R2 | Next song (works on every screen) |
 | Hold Back (about 0.5 s) | Go to Now Playing from any screen. A short press acts when you let go |
 | START | Play / pause |
-| X | Stop |
+| X | Open the information about the chosen song (on Now Playing, the playing song). Press again to close it |
+| Hold X (3 s) | Delete the file of the chosen song. It is deleted only when you choose "Delete the File" in the question that follows |
 | Y | Menu (in Library and Queue) |
 | Up or down while holding Y, in the queue or inside a playlist | Move the chosen song. The new order is saved when you let go of Y |
 | Hold Y on Now Playing (about 0.5 s) | Add the playing song to the favorites, or remove it |
@@ -57,9 +58,19 @@ To change the order of the queue or of a playlist, hold Y and press up or down. 
 
 "Track 3 / 12" on Now Playing means the third of the 12 songs in the queue. It is not shown for a song chosen under "All Songs".
 
+The song information lies over the current screen. Left and right change the page, up and down scroll, and Back or X closes it.
+
+1. File name, file path, file size, length
+2. Title, artist, album, album artist, genre, year, track number, disc number, file format, bit rate, sample rate, ReplayGain
+3. The albums of the song's artist. Confirm opens the album in Library with all its songs, including those by other artists
+
+The "25" in the track number "3/25" is shown only when the tags of the file have the total. The bit rate is the average worked out from the size and length of the file, without the cover picture for FLAC, MP3, M4A, WAV and AIFF.
+
+A file deleted by holding X cannot be brought back. "Cancel" is chosen first in the question. When you delete the playing song, the next one starts. Playlists keep the name of a deleted song, but skip it when they are played.
+
 A heart marks the favorites: in the time row of Now Playing, and at the right of the songs in lists and the queue.
 
-A and B, and X and Y with them, can be swapped with "Swap A/B and X/Y Buttons" (A/B・X/Yボタンの入れ替え) in Settings. Confirm and Back, and Menu and Stop, change places at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing. Whatever the table above does with Y, such as marking favorites and moving songs, is done with X after the swap.
+A and B, and X and Y with them, can be swapped with "Swap A/B and X/Y Buttons" (A/B・X/Yボタンの入れ替え) in Settings. Confirm and Back, and Menu and song information, change places at once, and the hints at the bottom of the screen follow it. Holding the Back button after the swap goes to Now Playing. Whatever the table above does with Y, such as marking favorites and moving songs, is done with X after the swap. The song information, and deleting a file by holding the button, are then on Y.
 
 When no button is pressed for a while, the screen turns off by itself. Each press of confirm on "Power" (電源管理) in Settings changes the time: 30 s, 1 min, 3 min, 5 min, never. The default is 1 minute.
 
@@ -101,7 +112,7 @@ KNULLI lowers the output by 18 dB when headphones are plugged in. If full volume
 
 Other programs are silent while the player is open. To listen with Bluetooth headphones, connect them before you start the player; the sound then goes through KNULLI's 48 kHz mixer, with KNULLI's volume. To use the mixer always, put `SOUND_DEVICE=default` in `mx5kmusic/conf/config.ini`.
 
-On MustardOS (muOS) on the TrimUI Brick, the player uses the sound chip directly in the same way, with the same volume handling as on KNULLI, because through MustardOS's sound server (PipeWire) the sound can stop in the middle of a song. The starting volume follows MustardOS's volume, which the player leaves unchanged. Where the chip cannot be opened, and with Bluetooth, the sound goes through the sound server as before. Right after waking from sleep, MustardOS uses the chip for a while, so playback pauses; the player resumes by itself once the chip is free (about ten seconds). If it has not resumed after a minute, press play.
+On MustardOS (muOS) on the TrimUI Brick, the player uses the sound chip directly in the same way, with the same volume handling as on KNULLI, because through MustardOS's sound server (PipeWire) the sound can stop in the middle of a song. The starting volume follows MustardOS's volume, which the player leaves unchanged. Where the chip cannot be opened, and with Bluetooth, the sound goes through the sound server as before. Right after waking from sleep, MustardOS may use the chip for a while, and playback pauses meanwhile; the player resumes by itself once the chip is free (up to about ten seconds). If it has not resumed after a minute, press play. While charging, MustardOS does not put the device to sleep, so the music goes on when the power button turns the screen off. While headphones are in, the player keeps the speaker off; after it leaves, the speaker is MustardOS's again, which may play its menu sounds on the speaker even with headphones in.
 
 KNULLI's power saving (dimming, muting and sleeping after a time without buttons) waits while music plays. The screen turns off after the time chosen under "Power". While paused or stopped, KNULLI's settings apply. The device may not go to sleep by itself after the music has ended, so press the power button when you are done.
 

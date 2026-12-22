@@ -1,7 +1,8 @@
 /* Test-only ALSA device that plays in real time into a file and, like the sound router
  * of plumOS, takes being polled between a drop and the next prepare for a lost device.
  * With "mixer true" it takes only the rate and sizes of the mixer of ZyperOS, and with
- * "wide true" also S24_LE. */
+ * "wide true" also S24_LE. Like the driver of the Allwinner A133 it sets its clock only for a
+ * rate of another family: started before that after a sleep, it writes the file "fast". */
 #include <alsa/asoundlib.h>
 #include <alsa/pcm_external.h>
 #include <stdint.h>
@@ -22,8 +23,50 @@ static uint64_t now(void) {
     return t.tv_sec * 1000000000ull + t.tv_nsec;
 }
 
+static FILE *beside(const char *what, const char *mode) {
+    char name[4096];
+    snprintf(name, sizeof name, "%s.%s", getenv("STRICT_PCM_FILE"), what);
+    return fopen(name, mode);
+}
+
+/* The file "clock" has the family that the driver set last, and an "x" after a sleep. */
+static void set_clock(unsigned rate) {
+    char last[16] = "";
+    FILE *file = beside("clock", "r");
+    if (file) {
+        if (!fgets(last, sizeof last, file)) last[0] = 0;
+        fclose(file);
+    }
+    if ((last[0] == '4') == (rate % 11025 == 0) && last[0]) return;
+    if ((file = beside("clock", "w"))) {
+        fputs(rate % 11025 == 0 ? "4" : "8", file);
+        fclose(file);
+    }
+}
+
+static void lose_clock(void) {
+    char last[16] = "";
+    FILE *file = beside("clock", "r");
+    if (!file) return;
+    if (!fgets(last, sizeof last, file)) last[0] = 0;
+    fclose(file);
+    if (last[0] && !last[1] && (file = beside("clock", "a"))) {
+        fputs("x", file);
+        fclose(file);
+    }
+}
+
 static int start(snd_pcm_ioplug_t *io) {
     struct strict *s = io->private_data;
+    char last[16] = "";
+    FILE *file = beside("clock", "r");
+    if (file) {
+        if (fgets(last, sizeof last, file) && last[1] == 'x') {
+            FILE *fast = beside("fast", "a");
+            if (fast) fclose(fast);
+        }
+        fclose(file);
+    }
     s->start = now();
     s->running = 1;
     return 0;
@@ -40,6 +83,7 @@ static int prepare(snd_pcm_ioplug_t *io) {
     FILE *rates;
     s->running = 0;
     s->written = 0;
+    set_clock(io->rate);
     snprintf(name, sizeof name, "%s.rates", getenv("STRICT_PCM_FILE"));
     if ((rates = fopen(name, "a"))) {
         fprintf(rates, "%u\n", io->rate);
@@ -68,7 +112,10 @@ static snd_pcm_sframes_t transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel_ar
     struct strict *s = io->private_data;
     const char *data = (const char *)areas[0].addr + (areas[0].first + areas[0].step * offset) / 8;
     /* As on MustardOS after a sleep: "Streams pipe error". */
-    if (there("lost")) return -ESTRPIPE;
+    if (there("lost")) {
+        lose_clock();
+        return -ESTRPIPE;
+    }
     fwrite(data, areas[0].step / 8, size, s->file);
     fflush(s->file);
     s->written += size;
