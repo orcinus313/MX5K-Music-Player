@@ -19,7 +19,7 @@ get_controls
 GAMEDIR="/$directory/ports/mx5kplayer"
 BINARY="mx5kplayer.${DEVICE_ARCH}"
 
-cd "$GAMEDIR" || exit 1
+cd $GAMEDIR
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
