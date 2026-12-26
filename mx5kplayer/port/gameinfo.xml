@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<gameList>
+  <game>
+    <path>./MX5K Player.sh</path>
+    <name>MX5K Player</name>
+    <desc>A music player for your own files, made for buttons and small screens. Browse by album, artist, genre or folder, search, keep playlists and favorites, and listen without gaps between songs. In English and Japanese.</desc>
+    <releasedate>20261222T000000</releasedate>
+    <developer>orcinus313</developer>
+    <publisher>orcinus313</publisher>
+    <genre>Music</genre>
+    <image>./mx5kplayer/screenshot.png</image>
+  </game>
+</gameList>
