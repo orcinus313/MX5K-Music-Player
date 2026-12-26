@@ -2,9 +2,18 @@
 
 [日本語](README.md) | English
 
-A local music player for handheld game consoles. It is a by-product of a project to turn the GKD 350H Ultra into a dedicated music player. It runs as a PortMaster app on ROCKNIX-based systems and on plumOS and ZyperOS (GKD Pixel2) and KNULLI (TrimUI Brick). On a device that can connect to Wi-Fi, you can also transfer songs to it from the browser of a computer or phone; it uses the network only while that screen is shown.
+MX5K Music Player (FLAK ATTACK) is a local music player for handheld game consoles. It runs as a PortMaster app on ROCKNIX-based systems, plumOS and ZyperOS (GKD Pixel2), and KNULLI and MustardOS (TrimUI Brick). On a device that can connect to Wi-Fi, you can also transfer songs to it from the browser of a computer or phone. It uses the network only while that screen is shown.
 
 **Note: it is meant for people who keep the tags of their music files in good order.**
+
+## Two editions
+
+| Edition | Folder | Contents |
+|---|---|---|
+| MX5K Player | [`mx5kplayer/`](mx5kplayer) | Rebuilt to work the same way on any device and system. It plays only through the standard output of the system (SDL2). Its submission to PortMaster is being prepared |
+| Full edition | [`portmaster/`](portmaster) | Can play each song at its own sample rate, and through a USB DAC |
+
+MX5K Player has four color themes (Standard, Black and Red, Sakura, Blue), plays APE, and can save a screenshot (SELECT + R1). The features and the table of tested devices below are those of the full edition.
 
 ## Features
 
@@ -23,10 +32,14 @@ A local music player for handheld game consoles. It is a by-product of a project
 
 Installing and the controls are described in the user manual.
 
-- [Manual (English)](portmaster/port/README.en.md)
-- [説明書（日本語）](portmaster/port/README.md)
+- MX5K Player: [Manual (English)](mx5kplayer/port/README.md)
+- Full edition: [Manual (English)](portmaster/port/README.en.md), [説明書（日本語）](portmaster/port/README.md)
 
 ## Tested on
+
+MX5K Player was tested on a GKD Pixel2 (plumOS, ZyperOS), TrimUI Brick (MustardOS, KNULLI), MANGMI AIR X (ROCKNIX) and Powkiddy X55 (ROCKNIX). The record (in Japanese) is in [mx5kplayer/device-test.md](mx5kplayer/device-test.md).
+
+The status of the full edition:
 
 | Device and system | Status |
 |---|---|
@@ -39,26 +52,31 @@ Installing and the controls are described in the user manual.
 | TrimUI Brick, MustardOS | Playback, switching the music folder, buttons, plugging and unplugging headphones, starting with headphones in, waking from sleep (playback resumes by itself at once), the song information and deleting a file tested on the device. Screen-off is not available |
 | GKD 350H Ultra | Not yet tested on the device |
 
-The detailed test record (in Japanese) is in [portmaster/README.md](portmaster/README.md).
+The detailed test record of the full edition (in Japanese) is in [portmaster/README.md](portmaster/README.md).
 
 ## Building
 
-The ZIP is cross-built for arm64 in Ubuntu 22.04 under Docker. The steps, the list of patches and the tests are in [portmaster/README.md](portmaster/README.md) (in Japanese). The current steps expect the developer's local copies of the sources and the font.
+MX5K Player can be built with Docker and the source of FFmpeg. The steps are in [its manual](mx5kplayer/port/README.md#compile).
+
+The ZIP of the full edition is cross-built for arm64 in Ubuntu 22.04 under Docker. The steps, the list of patches and the tests are in [portmaster/README.md](portmaster/README.md) (in Japanese). The current steps expect the developer's local copies of the sources and the font.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `apps/gkd-dap-ui` | The player's screens (SDL2, C++17) |
-| `portmaster/` | The PortMaster edition: launcher, patches, build, tests and manuals |
+| `mx5kplayer/` | MX5K Player: source (SDL2, C++17), launcher, build, tests and manual |
+| `apps/gkd-dap-ui` | The screens of the full edition (SDL2, C++17) |
+| `portmaster/` | The full edition: launcher, patches, build, tests and manuals |
 | `br2-external/`, `scripts/`, `docs/` | An earlier experiment with a dedicated microSD boot image (Buildroot). Overview in [docs/buildroot-phase4a.md](docs/buildroot-phase4a.md) (in Japanese) |
 
 ## Use of AI
 
-This player is developed with AI assistants (such as Claude Code). The program, the launch script, the patches to MPD, the automatic tests and the manuals were written by AI as directed by the author. The author decides what is built and tests it on real devices. It has been tested on the devices in the table above and on no others.
+This player is developed with AI assistants (such as Claude Code). The program, the launch script, the patches to MPD, the automatic tests and the manuals were written by AI as directed by the author. The author decides what is built and tests it on real devices. It has been tested on the devices under "Tested on" and on no others.
 
 ## License
 
 This repository is under the [MIT License](LICENSE). Patches to other software follow that software's license (`portmaster/patches/mpd/` is GPL-2.0-or-later, the patches in `br2-external/package/gkd-rsgain/` are BSD-2-Clause). Files that state a license at the top follow it.
 
-The ZIP includes Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT) and Noto Sans CJK JP (OFL-1.1). The versions and URLs used are in [portmaster/sources.tsv](portmaster/sources.tsv).
+The ZIP of MX5K Player includes FFmpeg (LGPL-2.1-or-later) and Noto Sans CJK JP (OFL-1.1).
+
+The ZIP of the full edition includes Music Player Daemon (GPL-2.0-or-later), FFmpeg (LGPL-2.1-or-later), FLAC, libogg, libvorbis, libmpdclient (BSD), fmt (MIT) and Noto Sans CJK JP (OFL-1.1). The versions and URLs used are in [portmaster/sources.tsv](portmaster/sources.tsv).

@@ -20,13 +20,10 @@ Source (MIT): https://github.com/orcinus313/MX5K-Music-Player (folder `mx5kplaye
 
 **Tested so far** (with one build or another of this version; the sound after sleep was checked again on the Brick with the latest ones)
 
-| Device | System | Screen |
-|--|--|--|
-| TrimUI Brick | muOS (MustardOS) | 1024x768 |
-| TrimUI Brick | Knulli | 1024x768 |
-| MANGMI AIR X | ROCKNIX | 1920x1080 |
-| Powkiddy X55 | ROCKNIX | 1280x720 |
-| GKD Pixel2 | plumOS, ZyperOS | 640x480 |
+- TrimUI Brick: muOS (MustardOS) and Knulli, 1024x768
+- MANGMI AIR X: ROCKNIX, 1920x1080
+- Powkiddy X55: ROCKNIX, 1280x720
+- GKD Pixel2: plumOS and ZyperOS, 640x480
 
 **I have no device for AmberELEC and dArkOS, and would be glad about testers**, also for 720x720 screens.
 
@@ -39,4 +36,4 @@ What to look at:
 
 If something is wrong, please send `ports/mx5kplayer/log.txt` before you start the player again, and the name of your device and system.
 
-(attach `mx5kplayer.zip`)
+Download: TODO (link to `mx5kplayer.zip`; its 15 MB are too much for an attachment)

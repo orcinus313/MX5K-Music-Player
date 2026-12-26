@@ -2,9 +2,18 @@
 
 日本語 | [English](README.en.md)
 
-携帯ゲーム機で使う、ローカルの音楽プレーヤーです。GKD 350H Ultraを音楽再生専用機とするプロジェクトの副産物です。PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLI（TrimUI Brick）で動きます。Wi-Fiに接続できる機種では、PCやスマホのブラウザーから曲を転送することもできます。ネットワークを使うのは、その画面が表示されている間だけです。
+MX5K Music Player (FLAK ATTACK) は携帯ゲーム機で使う、ローカルの音楽プレーヤーです。PortMasterのアプリとして、ROCKNIX系のOSとplumOS、ZyperOS（GKD Pixel2）、KNULLIとMustardOS（TrimUI Brick）で動きます。Wi-Fiに接続できる機種では、PCやスマホのブラウザーから曲を転送することもできます。ネットワークを使うのは、その画面が表示されている間だけです。
 
 **注意：ファイルにタグをしっかりと入力している人向けです。**
+
+## 2つの版
+
+| 版 | フォルダ | 内容 |
+|---|---|---|
+| MX5K Player | [`mx5kplayer/`](mx5kplayer) | どの機種・OSでも同じように動くことを目指して作り直した版。音はOS標準の出力（SDL2）だけを使います。PortMasterへの申請を準備しています |
+| 全機能版 | [`portmaster/`](portmaster) | 曲ごとのサンプリングレートでの出力や、USB DACへの出力ができる版 |
+
+MX5K Playerには、4種類の配色（標準、黒と赤、さくら、青）、APEの再生、画面の保存（SELECT + R1）があります。下の「できること」と「動作確認」の表は、全機能版のものです。
 
 ## できること
 
@@ -23,10 +32,14 @@
 
 入れ方と操作は、利用者向けの説明書にまとめています。
 
-- [説明書（日本語）](portmaster/port/README.md)
-- [Manual (English)](portmaster/port/README.en.md)
+- MX5K Player: [Manual (English)](mx5kplayer/port/README.md)
+- 全機能版: [説明書（日本語）](portmaster/port/README.md)、[Manual (English)](portmaster/port/README.en.md)
 
 ## 動作確認
+
+MX5K Playerは、GKD Pixel2（plumOS、ZyperOS）、TrimUI Brick（MustardOS、KNULLI）、MANGMI AIR X（ROCKNIX）、Powkiddy X55（ROCKNIX）の実機で確認しています。記録は [mx5kplayer/device-test.md](mx5kplayer/device-test.md) にあります。
+
+全機能版の状況は次のとおりです。
 
 | 機種・OS | 状況 |
 |---|---|
@@ -39,26 +52,31 @@
 | TrimUI Brick・MustardOS | 実機で再生、音楽フォルダの切り替え、ボタン、ヘッドホンの抜き差しと、つないだままの起動、スリープからの復帰（自動ですぐ再開）、「曲の情報」、ファイルの削除を確認。消灯は使えない |
 | GKD 350H Ultra | 実機では未確認 |
 
-確認の詳しい記録は [portmaster/README.md](portmaster/README.md#検証の範囲) にあります。
+全機能版の詳しい記録は [portmaster/README.md](portmaster/README.md#検証の範囲) にあります。
 
 ## ビルド
 
-配布ZIPは、Docker上のUbuntu 22.04でarm64向けにクロスビルドして作ります。手順、パッチの一覧、試験の方法は [portmaster/README.md](portmaster/README.md) にあります。今の手順は、開発者の手元にあるソース一式とフォントの置き場所を前提にしています。
+MX5K Playerは、DockerとFFmpegのソースがあればビルドできます。手順は[説明書の「Compile」](mx5kplayer/port/README.md#compile)にあります。
+
+全機能版の配布ZIPは、Docker上のUbuntu 22.04でarm64向けにクロスビルドして作ります。手順、パッチの一覧、試験の方法は [portmaster/README.md](portmaster/README.md) にあります。今の手順は、開発者の手元にあるソース一式とフォントの置き場所を前提にしています。
 
 ## リポジトリの構成
 
 | パス | 内容 |
 |---|---|
-| `apps/gkd-dap-ui` | プレーヤーの画面（SDL2、C++17） |
-| `portmaster/` | PortMaster版の一式。起動スクリプト、パッチ、ビルド、試験、説明書 |
+| `mx5kplayer/` | MX5K Playerの一式。ソース（SDL2、C++17）、起動スクリプト、ビルド、試験、説明書 |
+| `apps/gkd-dap-ui` | 全機能版の画面（SDL2、C++17） |
+| `portmaster/` | 全機能版の一式。起動スクリプト、パッチ、ビルド、試験、説明書 |
 | `br2-external/`、`scripts/`、`docs/` | 以前に試していた、専用のmicroSD起動イメージ（Buildroot）。概要は [docs/buildroot-phase4a.md](docs/buildroot-phase4a.md) |
 
 ## AIの使用について
 
-このアプリの開発にはAIアシスタント（Claude Codeなど）を使っています。プログラム、起動スクリプト、MPDへのパッチ、自動テスト、説明書は、作者の指示でAIが書いたものです。何を作るかの判断と実機での確認は、作者が行っています。動作を確認した機種は上の表のとおりで、ほかの機種では確認していません。
+このアプリの開発にはAIアシスタント（Claude Codeなど）を使っています。プログラム、起動スクリプト、MPDへのパッチ、自動テスト、説明書は、作者の指示でAIが書いたものです。何を作るかの判断と実機での確認は、作者が行っています。動作を確認した機種は「動作確認」のとおりで、ほかの機種では確認していません。
 
 ## ライセンス
 
 このリポジトリは [MITライセンス](LICENSE) です。ただし、ほかのソフトウェアへのパッチは、そのソフトウェアのライセンスに従います（`portmaster/patches/mpd/` はGPL-2.0-or-later、`br2-external/package/gkd-rsgain/` のパッチはBSD-2-Clause）。ファイルの先頭にライセンスを書いたものは、その記載に従います。
 
-配布ZIPに含むソフトウェアは、Music Player Daemon（GPL-2.0-or-later）、FFmpeg（LGPL-2.1-or-later）、FLAC、libogg、libvorbis、libmpdclient（BSD）、fmt（MIT）、Noto Sans CJK JP（OFL-1.1）です。使っている版とURLは [portmaster/sources.tsv](portmaster/sources.tsv) にあります。
+MX5K PlayerのZIPに含むソフトウェアは、FFmpeg（LGPL-2.1-or-later）とNoto Sans CJK JP（OFL-1.1）です。
+
+全機能版のZIPに含むソフトウェアは、Music Player Daemon（GPL-2.0-or-later）、FFmpeg（LGPL-2.1-or-later）、FLAC、libogg、libvorbis、libmpdclient（BSD）、fmt（MIT）、Noto Sans CJK JP（OFL-1.1）です。使っている版とURLは [portmaster/sources.tsv](portmaster/sources.tsv) にあります。
