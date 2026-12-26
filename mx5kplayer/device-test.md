@@ -110,5 +110,7 @@ KNULLI（TrimUI Brick）、ROCKNIX（Powkiddy X55、MANGMI AIR X）、plumOSとZ
 | 2026-12-26 | パソコンのみ | `d6553ccf…`（`build ad1ac9b6`） | plumOSの持ち上げ分をアプリが自動で打ち消す（USBは除く）。実機の確認待ち: 音量補正0 dBに戻して音割れしないか、ヘッドホンの大きさ、ログの `Boost of the system` |
 | 2026-12-26 | GKD Pixel2・plumOS | `build ad1ac9b6` | すべてOK（利用者の報告、ログなし）: 音量補正0 dB・本体音量30 %で音割れなし、音量を上げたときの音割れと大きさ、ヘッドホンの大きさ |
 | 2026-12-26 | MustardOS、ほかは機種の報告なし | 版の報告なし | すべてOK（利用者の報告、ログなし）: 音量補正がスピーカーとヘッドホンで別々に残る、「黒と赤」の曲情報の帯の暗さ、MustardOSで再生画面の音量がOSの表示と合う |
+| 2026-12-26 | Powkiddy X55・ROCKNIX | `build ad1ac9b6` | 「Panfrostで問題なし」との報告。ただしログには以前のX55のログと同じ `arm_release_ver: g29p1-12eac0`（Libmaliの表示）があり、このログの起動はLibmali。ログでは速さ100.0 %、ヘッドホンの抜き差し、4秒のスリープと復帰とも正常。Panfrostは、この行のないログでの確認待ち |
+| 2026-12-26 | Powkiddy X55・ROCKNIX（Panfrost） | `build ad1ac9b6` | OK（利用者）。ログに `arm_release_ver` の行がなく、Panfrostでの動作と判断。速さは再生中もスリープ（5秒）の復帰後も100.0 %、ヘッドホンの抜き差しも正常。**ROCKNIXの3つのドライバー（Libmali、Panfrost、Adreno）を確認済み** |
 
 4がNGのときは、音割れしたまま20秒以上待ってから、`log.txt` と、MustardOSでは `/opt/muos/log/wake.trace` も受け取る。充電器をつないでいたかどうかも聞く。

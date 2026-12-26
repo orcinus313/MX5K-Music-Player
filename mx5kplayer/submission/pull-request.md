@@ -45,9 +45,9 @@ There are no songs in the package. The picture in the screenshot is a photo of m
 - [x] muOS: TrimUI Brick
 - [x] Knulli: TrimUI Brick
 - ROCKNIX
--> [ ] Libmali (TODO: tester, or see which driver the X55 uses)
--> [ ] Panfrost (TODO: the same)
--> [ ] Adreno (Optional) (TODO: confirm the driver of the MANGMI AIR X)
+-> [x] Libmali: Powkiddy X55
+-> [x] Panfrost: Powkiddy X55
+-> [x] Adreno (Optional): MANGMI AIR X
 
 ROCKNIX was tested on a Powkiddy X55 and a MANGMI AIR X. Also tested on a GKD Pixel2 with plumOS and ZyperOS.
 
