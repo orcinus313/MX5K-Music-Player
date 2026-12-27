@@ -1,5 +1,5 @@
 """Starts the image in a virtual machine and uses it by its keys. Tells nothing about the sound, the screen, the
-buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear>; see run.sh."""
+buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip>; see run.sh."""
 import json
 import os
 from pathlib import Path
@@ -255,4 +255,135 @@ def clear():
     vm.off(lambda: vm.key("power", hold=2600))
 
 
-{"boot": boot, "sound": sound, "gain": gain, "clear": clear}[PART]()
+JACK = "kill -USR1 $(pidof helper | tr ' ' '\\n' | while read p; do grep -q jack /proc/$p/cmdline && echo $p; done)"
+
+
+class Phone:
+    """The receiver with two emulated chips, one of them as a phone. The real radio is another matter."""
+    def __init__(self):
+        self.vm = Machine("mx5k.wait mx5k.bluetooth")
+        self.vm.ready()
+
+    def said(self):
+        return self.vm.shell("cat /root/phone.txt")
+
+    def daemons(self):
+        return self.vm.shell("pidof bluealsa bluetoothd dbus-daemon; echo; grep bluetooth /proc/mounts")
+
+    def since(self):
+        return "\n".join(self.vm.log().split("\n")[self.before:])
+
+    def page(self):
+        self.before = self.vm.log().count("\n") - 1
+        self.vm.key("ret")
+        self.vm.until(lambda: "Bluetooth: waits for a device" in self.since(), "receiver ready", 60)
+
+    def call(self, what):
+        self.vm.shell(f"(/root/phone {what} > /root/phone.txt 2>&1 &)")
+
+    def told(self, word, timeout=60):
+        try:
+            self.vm.until(lambda: word in self.said(), word, timeout)
+        except AssertionError:
+            print(self.said(), self.vm.shell("cat /run/bluetooth.txt /root/phone-bluealsa.txt; dmesg | tail -20"))
+            raise
+
+    def ended(self):
+        return not re.search(r"^\d+( \d+)*$", self.daemons(), re.M) and "/var/lib" not in self.daemons()
+
+
+def bluetooth():
+    phone = Phone()
+    vm = phone.vm
+    assert phone.ended(), phone.daemons()
+    passed("nothing of Bluetooth runs before the page is open")
+    vm.key("q"); vm.key("down", times=10)
+    phone.page()
+    vm.picture("waiting")
+    phone.call("SBC")
+    phone.told("PHONE number")
+    vm.until(lambda: "a device asks" in vm.log(), "question", 20)
+    time.sleep(2)
+    vm.picture("asking")
+    assert "its name is MX5K" in phone.said() and "paired" not in phone.said(), phone.said()
+    passed("the phone sees MX5K, and nothing goes on before the user of this device allows it")
+    vm.key("esc")
+    phone.told("failed: not paired", 20)
+    passed("refused: not paired")
+    phone.call("SBC")
+    vm.until(lambda: vm.log().count("a device asks") == 2, "second question", 60)
+    time.sleep(3)  # Until the page shows it. The machine draws slowly.
+    vm.key("ret")
+    phone.told("PHONE sends SBC")
+    vm.until(lambda: "Bluetooth: sound as SBC" in vm.log(), "sound here", 30)
+    time.sleep(5)
+    vm.picture("connected")
+    passed("allowed: paired, connected, SBC")
+    for key, word in (("2", "Next"), ("1", "Previous"), ("ret", "Pause"), ("ret", "Play")):
+        vm.key(key)
+        phone.told("asked " + word, 15)
+        time.sleep(2)
+        if word == "Next":
+            vm.picture("next")
+    passed("next, previous, pause and play go to the phone")
+    vm.shell(JACK); time.sleep(2); vm.shell(JACK)
+    vm.until(lambda: phone.said().count("asked Pause") == 2, "pause by the headphones", 15)
+    passed("headphones out: the phone is told to stop")
+    vm.key("esc"); vm.key("esc")
+    vm.until(phone.ended, "end of Bluetooth", 20)
+    print(phone.said(), vm.log(), vm.shell("cat /card/MX5K/bluetooth.txt; dmesg | tail -5"))
+    passed("page closed: everything of Bluetooth has ended")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+def known():
+    """A phone with AAC, which comes again with SBC and a clock that is fast by 200 millionths. The tone is measured
+    with SBC, for the encoder of AAC mixes a little of one side into the other."""
+    phone = Phone()
+    vm = phone.vm
+    vm.key("q"); vm.key("down", times=10)
+    phone.page()
+    phone.call("AAC")
+    phone.told("PHONE number")
+    vm.until(lambda: "a device asks" in vm.log(), "question", 20)
+    time.sleep(3)
+    vm.key("ret")
+    phone.told("PHONE sends AAC")
+    vm.until(lambda: "Bluetooth: sound as AAC" in vm.log(), "AAC here", 30)
+    time.sleep(4)
+    assert "AVRCP" not in vm.log(), vm.log()
+    passed("AAC")
+    vm.shell("killall phone")
+    vm.key("esc"); vm.key("esc")
+    vm.until(phone.ended, "end of Bluetooth", 20)
+    phone.page()
+    phone.call("SBC 200")
+    phone.told("PHONE sends SBC")
+    vm.until(lambda: "Bluetooth: sound as SBC" in phone.since(), "SBC here", 30)
+    assert "knows it already" in phone.said() and "asks" not in phone.since(), (phone.said(), vm.log())
+    passed("a phone that is known connects without a question")
+    time.sleep(48)
+    print(phone.said(), vm.log(), vm.shell("top -b -n 1 | head -14; free"))
+    vm.off(lambda: vm.key("power", hold=2600))
+    vm = Machine()
+    vm.ready()
+    assert "not properly unmounted" not in vm.shell("dmesg")
+    passed("power off while a phone plays leaves the card clean")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+def nochip():
+    vm = Machine()
+    vm.ready()
+    vm.key("q"); vm.key("down", times=10); vm.key("ret")
+    vm.until(lambda: "Bluetooth: cannot be used" in vm.log(), "the end without a chip", 60)
+    time.sleep(1)
+    vm.picture("without")
+    vm.key("esc")
+    time.sleep(1)
+    assert "mx5kplayer" in vm.shell("ps")
+    passed("without a chip the page says so and the player goes on")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+{"boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip}[PART]()

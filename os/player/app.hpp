@@ -5,6 +5,7 @@
 #include "input.hpp"
 #include "media.hpp"
 #include "player.hpp"
+#include "receiver.hpp"
 #include "replaygain.hpp"
 #include "search.hpp"
 #include "storage.hpp"
@@ -48,11 +49,23 @@ public:
         volumeAt = Clock::now();
         showVolume();
     }
-    void pauseNow() { send(Operation::Pause); send(Operation::Save); }
-    // Files are being changed, and the device must not sleep.
-    bool busy() const { return screen.gain.active; }
+    // Before the device sleeps.
+    void pauseNow() {
+        send(Operation::Pause);
+        send(Operation::Save);
+        if (receiving()) { closeReceiver(); receiver.wait(8000); }
+    }
+    bool receiving() const { return screen.overlay.kind == OverlayKind::Receiver; }
+    // Files are being changed or a phone plays, and the device must not sleep.
+    bool busy() const { return screen.gain.active || (receiving() && screen.receiver.sounds); }
     // Another song, whatever page or question the screen shows.
     void control(Action action) {
+        if (receiving()) {
+            screen.overlay.warning.clear();
+            if (action == Action::NextSong) receiver.order(Receiver::Order::Next);
+            if (action == Action::PreviousSong) receiver.order(Receiver::Order::Previous);
+            return;
+        }
         if (action == Action::NextSong) send(Operation::Next);
         if (action == Action::PreviousSong) send(Operation::PreviousOrRestart);
     }
@@ -154,6 +167,10 @@ public:
             change = true;
         }
         if (transfer.takeUpdate()) library.update();
+        if (receiver.read(receiverRevision, screen.receiver)) {
+            if (screen.receiver.stage != ReceiverState::Stage::Connected) screen.overlay.warning.clear();
+            change = change || receiving();
+        }
         Art thumb;
         if (thumbnails.read(thumb)) {
             thumbActive.clear();
@@ -188,6 +205,7 @@ public:
         }
         if (player.read(revision, playback)) {
             if (!volumeShown.empty()) showVolume();
+            receiver.volume(playback.volume);
             keepMove();
             if (screen.overlay.kind == OverlayKind::Info && !infoLoaded && playback.details.uri == screen.info.song.uri) {
                 infoLoaded = true;
@@ -223,7 +241,7 @@ public:
 
     // From anywhere, leaving whatever is open as "cancel" would.
     void showPlaying() {
-        if (screen.overlay.kind == OverlayKind::Transfer) return;
+        if (screen.overlay.kind == OverlayKind::Transfer || receiving()) return;
         closeOverlay();
         screen.seekPreview = -1;
         if (screen.page == Page::Playing) return;
@@ -845,7 +863,37 @@ private:
         closeOverlay();
         return true;
     }
+    // The music here stops, for there is one chip.
+    void openReceiver() {
+        closeOverlay();
+        screen.notice.clear();
+        send(Operation::Pause);
+        send(Operation::Save);
+        receiver.volume(playback.volume);
+        receiver.start();
+        screen.overlay.kind = OverlayKind::Receiver;
+    }
+    void closeReceiver() {
+        receiver.stop();
+        closeOverlay();
+    }
+    bool receiverInput(Action action) {
+        using Stage = ReceiverState::Stage;
+        const auto stage = screen.receiver.stage;
+        auto& warning = screen.overlay.warning;
+        if (action == Action::Back && stage == Stage::Asking) { receiver.order(Receiver::Order::Refuse); return true; }
+        if (action == Action::Back) {
+            if (stage == Stage::Connected && warning.empty()) warning = "もう一度押すと、接続を切って閉じます";
+            else closeReceiver();
+            return true;
+        }
+        const bool told = !std::exchange(warning, {}).empty();
+        if (action == Action::Confirm && stage == Stage::Asking) receiver.order(Receiver::Order::Allow);
+        else if ((action == Action::Confirm || action == Action::Transport) && stage == Stage::Connected) receiver.order(Receiver::Order::Toggle);
+        return told;
+    }
     bool overlayInput(Action action) {
+        if (receiving()) return receiverInput(action);
         if (screen.overlay.kind == OverlayKind::Transfer) return transferInput(action);
         if (screen.overlay.kind == OverlayKind::Info) return infoInput(action);
         auto& editor = screen.overlay;
@@ -1044,6 +1092,7 @@ private:
             case UpdateRow: library.update(); break;
             case WriteGainRow: askAllGains(); break;
             case TransferRow: openTransfer(); break;
+            case ReceiverRow: openReceiver(); break;
             case QuitRow: powerOff = quitting = true; break;
             default: return false;
             }
@@ -1148,6 +1197,8 @@ private:
     } moved;
     Transfer transfer;
     unsigned transferRevision = 0;
+    Receiver receiver;
+    unsigned receiverRevision = 0;
     Clock::time_point transferOpened{};
     bool infoLoaded = false;  // The tags of the song in screen.info were read.
     unsigned libraryRevision = 0;
@@ -1160,6 +1211,7 @@ public:
     Device device{[this](bool in) {
         player.send({in ? Operation::Hush : Operation::Pause});
         player.send({Operation::Output, in});
+        receiver.mute(!in);
         if (!in) pulled = true;
     }};
 };

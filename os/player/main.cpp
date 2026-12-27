@@ -253,7 +253,7 @@ int run(const Options& opts, Panel& panel) {
                 // While music plays the button is for the screen only.
                 case Device::PowerShort:
                     if (blank.dark()) blank.light();
-                    else if (plays || app.busy()) blank.blank(false);
+                    else if (plays || app.busy() || app.receiving()) blank.blank(false);
                     else sleeps = true;
                     break;
                 case Device::PowerLong: app.powerOff = app.quitting = true; break;

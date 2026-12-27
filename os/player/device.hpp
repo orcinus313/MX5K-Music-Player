@@ -143,6 +143,9 @@ private:
             Bits<SW_MAX> switches{};
             Bits<ABS_MAX> axes{};
             ask(fd, EVIOCGBIT(0, sizeof kinds), kinds.data());
+            // BlueZ makes one for each phone. Nobody but the user of this device presses its buttons.
+            input_id id{};
+            const bool remote = ask(fd, EVIOCGID, &id) >= 0 && id.bustype == BUS_BLUETOOTH;
             Source source{fd, path, false, {}};
             if (has(kinds, EV_SW) && ask(fd, EVIOCGBIT(EV_SW, sizeof switches), switches.data()) >= 0) source.jack = has(switches, SW_HEADPHONE_INSERT);
             if (has(kinds, EV_ABS) && ask(fd, EVIOCGBIT(EV_ABS, sizeof axes), axes.data()) >= 0)
@@ -151,7 +154,7 @@ private:
                     if (has(axes, axis) && ask(fd, EVIOCGABS(axis), &info) >= 0 && info.minimum != info.maximum)
                         source.axes[axis] = {std::min(info.minimum, info.maximum), std::max(info.minimum, info.maximum), 0};
                 }
-            if (!source.jack && source.axes.empty() && !has(kinds, EV_KEY)) {
+            if (remote || (!source.jack && source.axes.empty() && !has(kinds, EV_KEY))) {
                 close(fd);
                 refused_.insert(path);
                 continue;

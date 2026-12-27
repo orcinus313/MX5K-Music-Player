@@ -1,0 +1,37 @@
+#!/bin/sh
+# What the player needs to be a Bluetooth loudspeaker: start and stop. It runs only while its page is open.
+log=/run/bluetooth.txt
+ends="bluealsa bluetoothd dbus-daemon"
+
+stop() {
+    for name in $ends; do killall -q -TERM $name; done
+    i=0
+    while pidof $ends > /dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+    for name in $ends; do killall -q -KILL $name; done
+    # The phones that are known stay in the settings.
+    if grep -q ' /var/lib/bluetooth ' /proc/mounts; then sync; umount /var/lib/bluetooth; fi
+    rm -f /run/dbus-daemon.pid /run/dbus/pid /run/messagebus.pid /run/dbus/system_bus_socket
+    [ -s $log ] && mv -f $log /card/MX5K/bluetooth.txt
+    return 0
+}
+
+case $1 in
+start)
+    stop
+    { date; modprobe hci_uart; } > $log 2>&1
+    i=0
+    while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    [ -e /sys/class/bluetooth/hci0 ] || { echo "no chip" >> $log; exit 2; }
+    mkdir -p /run/dbus /tmp/dbus /settings/bluetooth && chmod 700 /settings/bluetooth
+    mount --bind /settings/bluetooth /var/lib/bluetooth
+    dbus-daemon --system --nopidfile >> $log 2>&1 || exit 3
+    # Only what plays sound. The name and the kind come from its file, not from the system.
+    /usr/libexec/bluetooth/bluetoothd -n -f /etc/bluetooth/main.conf -P hostname,input,network,hog,battery,wiimote,autopair,sixaxis,neard,sap >> $log 2>&1 &
+    i=0
+    while ! dbus-send --system --print-reply --dest=org.bluez / org.freedesktop.DBus.Introspectable.Introspect > /dev/null 2>&1 && [ $i -lt 50 ]; do
+        sleep 0.1; i=$((i+1))
+    done
+    bluealsa -i hci0 -p a2dp-sink -c aac --a2dp-volume --initial-volume=100 --io-rt-priority=15 >> $log 2>&1 &
+    ;;
+stop) stop;;
+esac

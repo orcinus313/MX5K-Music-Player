@@ -95,6 +95,7 @@ public:
     void close() {
         if (pcm_) snd_pcm_close(pcm_);
         pcm_ = nullptr;
+        set_ = -1;  // Somebody else may use the chip now.
     }
     // Waits until everything was heard.
     void drain() {

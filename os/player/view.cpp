@@ -28,7 +28,7 @@ void useTheme(int number) {
 const std::array<const char*, ThemeCount> themeNames{"標準", "黒と赤", "さくら", "青"};
 const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
 const std::array<std::string, SettingRows> settings{"音声出力", "再生設定", "音量", "画面の明るさ", "A/B・X/Yボタンの入れ替え", "言語 / Language",
-    "テーマ", "電源管理", "ライブラリ更新", "ReplayGainを全アルバムに書き込む", "電源を切る"};
+    "テーマ", "電源管理", "ライブラリ更新", "ReplayGainを全アルバムに書き込む", "Bluetoothレシーバー", "電源を切る"};
 const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
 // The hints name X and Y as they are without the swap.
@@ -464,7 +464,7 @@ void View::rows(const Screen& s, const Playback& p) {
                     (s.headphones < 0 ? "" : outputText(s) + "   ") + "←  " + volumeText(p) + "  →", "←  " + std::to_string(s.brightness) + " / 10  →", confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")),
                     englishText ? "English" : "日本語", tr(themeNames[s.theme]) + tr("（決定で変更）"), screenOffText(s.screenOff),
                     s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status) + (s.library.count ? "  " + std::to_string(s.library.count) : ""),
-                    gainText(s.gain), tr("電源ボタンの長押しでも切れます")};
+                    gainText(s.gain), tr("決定で、スマホの音をこの機器で鳴らす"), tr("電源ボタンの長押しでも切れます")};
                 note = notes[i];
             }
         } else if (s.page == Page::Queue) {
@@ -543,7 +543,7 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
     text(told.empty() ? hint : told, 12, height_ - 30, width_ - 24, Tiny, told.empty() ? muted : accent);
     if (s.overlay.kind == OverlayKind::None) return;
     if (s.overlay.kind == OverlayKind::Info) { songInfo(s); return; }
-    overlay(s);
+    overlay(s, p);
 }
 void View::present() { SDL_RenderPresent(renderer_); }
 
@@ -602,6 +602,45 @@ void View::transfer(const Screen& s) {
     text(s.overlay.warning.empty() ? tr("閉じると転送は止まります。信頼できるWi-Fiで使ってください") : s.overlay.warning,
          x, 356, w, Tiny, s.overlay.warning.empty() ? muted : accent, 2);
     text(hint, x, height_ - 38, w, Tiny, muted);
+}
+// The device as a loudspeaker of a phone.
+void View::receiver(const Screen& s, const Playback& p) {
+    using Stage = ReceiverState::Stage;
+    const auto& r = s.receiver;
+    const int x = 20, w = width_ - 40, hintY = height_ - 38;
+    const std::string confirm = confirmButton(s), back = backButton(s), battery = batteryText(s);
+    const int batteryWidth = measure(battery, Tiny);
+    text(tr("Bluetoothレシーバー"), x, 10, w - batteryWidth - 16, Body, textColor);
+    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, muted);
+    std::string hint = back + tr(" 閉じる");
+    if (r.stage == Stage::Starting || r.stage == Stage::Off) text(tr("Bluetoothを準備しています"), x, 90, w, Label, muted);
+    else if (r.stage == Stage::Failed) text(tr("Bluetoothを使えません。閉じてから、もう一度開いてください"), x, 90, w, Label, accent, 2);
+    else if (r.stage == Stage::Waiting) {
+        text(tr("スマホなどのBluetoothの画面で、次の名前を選んでください"), x, 70, w, Label, muted, 2);
+        text("MX5K", x, 144, w, Title, accent);
+        text(tr("一度つないだ機器は、許可なしでつながります"), x, 200, w, Tiny, muted, 2);
+    } else if (r.stage == Stage::Asking) {
+        text(r.device, x, 70, w, Title, textColor, 2);
+        text(tr("この機器とつなぎますか？"), x, 160, w, Label, accent);
+        if (!r.code.empty()) {
+            std::string code;
+            for (char digit : r.code) code += std::string(code.empty() ? "" : " ") + digit;
+            text(code, x, 200, w, Title, textColor);
+            text(tr("同じ番号が相手の画面にも出ていることを確かめてください"), x, 246, w, Tiny, muted, 2);
+        }
+        hint = confirm + tr(" つなぐ   ") + back + tr(" 断る");
+    } else {
+        text(tr("接続中  ") + r.device, x, 54, w, Label, accent);
+        text(r.title.empty() ? tr(r.sounds ? "再生中" : "スマホで曲を再生してください") : r.title, x, 98, w, Title, textColor, 2);
+        text(r.artist, x, 190, w, Label, accent);
+        text(r.album, x, 222, w, Label, muted);
+        icon(r.sounds ? 5 : 1, x, 270, r.sounds ? accent : muted);
+        text(tr(r.sounds ? "再生中" : "停止中") + "   " + r.codec + (r.rate ? " · " + rateText(r.rate) : ""), x + 36, 268, w - 36, Tiny, muted);
+        hint = confirm + tr(" 再生/停止   L2/R2 曲送り   ") + back + tr(" 切断して閉じる");
+    }
+    if (!s.overlay.warning.empty()) text(tr(s.overlay.warning), x, hintY - 72, w, Label, accent);
+    text(deviceVolumeText(p) + outputText(s), x, hintY - 34, w, Tiny, muted);
+    text(hint, x, hintY, w, Tiny, muted);
 }
 // Three pages over the page below, which stays faintly visible: the file, its tags, and the
 // albums of its artist.
@@ -684,13 +723,14 @@ void View::songInfo(const Screen& s) {
         box({rail.x, rail.y + (rail.h - length) * first / info.limit, rail.w, length}, accent);
     }
 }
-void View::overlay(const Screen& s) {
+void View::overlay(const Screen& s, const Playback& p) {
     const auto& o = s.overlay;
     const std::string confirm = confirmButton(s), back = backButton(s);
     const int left = 20, span = width_ - 40, hintY = height_ - 38;
     box({0, 0, width_, height_}, background);
     outline({6, 6, width_ - 12, height_ - 12}, accent);
     if (o.kind == OverlayKind::Transfer) { transfer(s); return; }
+    if (o.kind == OverlayKind::Receiver) { receiver(s, p); return; }
     text(o.title, left, 10, span, Body, textColor);
     const auto list = [&](int top, int bottom) {
         const int count = static_cast<int>(o.items.size()), visible = std::max(1, (bottom - top) / 48);

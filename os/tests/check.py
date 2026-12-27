@@ -108,4 +108,45 @@ def gain():
     passed("sound and other tags unchanged, gains as another meter finds them")
 
 
-{"sound": sound, "gain": gain}[sys.argv[1]]()
+
+def known():
+    """The tone of the phone in what was given to the driver: its frequency, what else is there, and gaps."""
+    import cmath
+    import math
+    seen = set()
+    for path in sorted(OUT.glob("given-*"), key=lambda p: int(p.name.split("-")[1])):
+        rate = int(path.name.split("-")[2])
+        data = path.read_bytes()
+        frames = len(data) // 8
+        print(path.name, frames / rate, "s")
+        if frames < rate * 15:
+            continue
+        first = 8 * rate  # The volume and the rate have settled.
+        size = rate // 10
+        for side, hertz in ((0, 1000), (1, 1500)):
+            samples = [v / 2 ** 31 for v in struct.unpack(f"<{frames * 2}i", data[: frames * 8])[side::2]]
+            levels, phases, rests, off = [], [], [], 0
+            for at in range(first, frames - rate, size):
+                part = samples[at:at + size]
+                # Its pitch in this tenth, from its two halves: a slow change of the rate is no noise.
+                turn = [cmath.exp(-2j * math.pi * hertz * i / rate) for i in range(size)]
+                half = [sum(a * b for a, b in zip(part[k:k + size // 2], turn[k:k + size // 2])) for k in (0, size // 2)]
+                off = cmath.phase(half[1] * half[0].conjugate()) / (math.pi * size / rate) if abs(half[0]) else 0
+                turn = [cmath.exp(-2j * math.pi * (hertz + off) * i / rate) for i in range(size)]
+                c = 2 / size * sum(a * b for a, b in zip(part, turn))
+                rest = math.sqrt(sum((a - (c * b.conjugate()).real) ** 2 for a, b in zip(part, turn)) / size)
+                levels.append(abs(c)); phases.append(off / hertz * 1e6); rests.append(rest / (abs(c) / math.sqrt(2) + 1e-9))
+            quiet = sum(level < 0.4 for level in levels)
+            rests.sort()
+            steps = [sum(phases[i:i + 10]) / 10 for i in range(0, len(phases) - 9, 10)]  # Seconds.
+            print(f"  {hertz} Hz: level {min(levels):.4f} to {max(levels):.4f}, quiet tenths {quiet} of {len(levels)}, rest {rests[len(rests) // 2]:.6f} "
+                  f"in the middle, {rests[-1]:.6f} at most, rate off by {min(steps):.0f} to {max(steps):.0f} ppm")
+            if len(levels) > 300:  # The long one without a pause.
+                assert rests[len(rests) * 98 // 100] < 0.01 and not quiet, "not a clean tone"
+                assert max(map(abs, steps)) < 800, "the pitch moves"
+                seen.add(hertz)
+    assert seen == {1000, 1500}, seen
+    passed("the tone of the phone arrives clean, each side on its own")
+
+
+{"sound": sound, "gain": gain, "known": known}[sys.argv[1]]()

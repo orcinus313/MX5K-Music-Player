@@ -17,6 +17,18 @@ if [ ! -e "$work/dl/done" ]; then
     tar -xJf "$exfat" -C "$work/src/exfatprogs" --strip-components=1
     touch "$work/dl/done"
 fi
+# The program of the Bluetooth chip, from the stock system of the user's own device: like the loader not for others,
+# so it is not kept in this repository.
+hcd=$work/src/firmware/BCM4345C0.hcd
+if [ ! -e "$hcd" ]; then
+    mkdir -p "$work/src/firmware"
+    stock=$(mktemp -d "$work/stock-XXXXXX")
+    mcopy -i /home/orcinus/gkd350h-work/stock/p1.img ::/SYSTEM "$stock/SYSTEM"
+    unsquashfs -q -n -d "$stock/out" "$stock/SYSTEM" usr/lib/kernel-overlays/base/lib/firmware/bcm4345c0.hcd
+    cp "$stock/out/usr/lib/kernel-overlays/base/lib/firmware/bcm4345c0.hcd" "$hcd"
+    rm -r "$stock"
+fi
+echo "9b0e748ceec2f57b68b9ea86263a1b7f5536228fed18937163d991516fb22323  $hcd" | sha256sum -c -
 mkdir -p "$work/build"
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e TZ=UTC -e LC_ALL=C \
     -v "$base/src/buildroot-2026.08.2:/buildroot:ro" -v "$base/src/host-cmake/cmake/data:/cmake:ro" \

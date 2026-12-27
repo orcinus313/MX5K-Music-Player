@@ -1,0 +1,21 @@
+Subject: [PATCH] mmc: dw_mmc-rockchip: keep the controller of a card on
+
+Seen on the GKD 350H Ultra: "Busy; trying anyway" after runtime suspend.
+
+--- a/drivers/mmc/host/dw_mmc-rockchip.c
++++ b/drivers/mmc/host/dw_mmc-rockchip.c
+@@ -586,6 +586,14 @@
+ 		return ret;
+ 	}
+ 
++	/*
++	 * A card that is still at work holds the line, and the clock that it
++	 * needs cannot be started again: most of a second is lost each time.
++	 * Only for slots with a card; the one of the Wi-Fi chip may sleep.
++	 */
++	if (!of_property_read_bool(pdev->dev.of_node, "no-sd"))
++		pm_runtime_forbid(&pdev->dev);
++
+ 	pm_runtime_put_autosuspend(&pdev->dev);
+ 
+ 	return 0;

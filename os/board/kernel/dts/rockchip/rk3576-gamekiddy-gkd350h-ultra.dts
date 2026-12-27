@@ -1105,7 +1105,7 @@
 	status = "okay";
 };
 
-/* AP6256 (BCM4345C5) Bluetooth */
+/* Bluetooth. The chip says that it is a BCM4345C0; the driver asks it. */
 &uart4 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart4m1_xfer>, <&uart4m1_ctsn>, <&uart4m1_rtsn>;

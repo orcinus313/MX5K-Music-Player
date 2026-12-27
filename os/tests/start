@@ -11,6 +11,15 @@ if grep -q mx5k.wait /proc/cmdline; then
     /root/helper jack > /root/jack.txt 2>&1 &
     sleep 1
 fi
+if grep -q mx5k.bluetooth /proc/cmdline; then
+    modprobe hci_vhci
+    sleep 1
+    # The phone of the test has a BlueALSA of its own.
+    sed 's#<allow send_destination="org.bluealsa"/>#&<allow send_destination="org.bluealsa.phone"/>#' /usr/share/dbus-1/system.d/bluealsa.conf > /root/bluealsa.conf
+    mount --bind /root/bluealsa.conf /usr/share/dbus-1/system.d/bluealsa.conf
+    /root/btvirt -l2 > /root/btvirt.txt 2>&1 &
+    sleep 1
+fi
 if [ -e /root/tap.so ]; then
     sed 's#^/usr/bin/mx5kplayer#LD_PRELOAD=/root/tap.so &#' /usr/sbin/mx5k-player > /root/mx5k-player
     chmod +x /root/mx5k-player

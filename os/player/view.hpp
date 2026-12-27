@@ -3,6 +3,7 @@
 #include "media.hpp"
 #include "library.hpp"
 #include "playback.hpp"
+#include "receiver.hpp"
 #include "replaygain.hpp"
 #include "songinfo.hpp"
 #include "transfer.hpp"
@@ -14,9 +15,9 @@
 #include <vector>
 
 enum class Page { Playing, Library, Queue, Settings };
-enum class OverlayKind { None, Menu, Name, Transfer, Info };
+enum class OverlayKind { None, Menu, Name, Transfer, Info, Receiver };
 // Receiving songs over Wi-Fi comes back when this system has Wi-Fi. Until then its row is not shown.
-enum SettingRow { OutputRow, GainRow, VolumeRow, BrightnessRow, SwapRow, LanguageRow, ThemeRow, PowerRow, UpdateRow, WriteGainRow, QuitRow, SettingRows, TransferRow };
+enum SettingRow { OutputRow, GainRow, VolumeRow, BrightnessRow, SwapRow, LanguageRow, ThemeRow, PowerRow, UpdateRow, WriteGainRow, ReceiverRow, QuitRow, SettingRows, TransferRow };
 // Their names in the file of the settings.
 constexpr int ThemeCount = 4;
 inline const std::array<const char*, ThemeCount> themeKeys{"standard", "red", "sakura", "blue"};
@@ -48,6 +49,7 @@ struct Screen {
     SongInfo info;
     LibraryState library;
     TransferState transfer;
+    ReceiverState receiver;
     std::vector<std::size_t> matches, favorites;
     std::unordered_set<std::string> favoriteUris;  // The same songs, for lists that know only the file.
     std::unordered_map<std::string, Surface> covers;
@@ -88,10 +90,11 @@ private:
     void playing(const Screen&, const Playback&, const Art&);
     void artwork(SDL_Rect, const Art&);
     void rows(const Screen&, const Playback&);
-    void overlay(const Screen&);
+    void overlay(const Screen&, const Playback&);
     void fitScreen();
     int measure(const std::string& value, Style style);
     void transfer(const Screen&);
+    void receiver(const Screen&, const Playback&);
     void songInfo(const Screen&);
     void albumCover(const Screen&, const Group&, SDL_Rect image);
 
