@@ -1,0 +1,4 @@
+config BR2_PACKAGE_MX5K_EBUR128
+	bool "mx5k-ebur128"
+	help
+	  libebur128 1.2.6, which measures loudness for ReplayGain.

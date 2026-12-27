@@ -1,0 +1,147 @@
+ASoC: gkd-es9018k2m: report the headphone jack and stay silent while the outputs change
+
+--- a/sound/soc/codecs/gkd_es9018k2m.c	2026-12-27 15:21:25.654268811 +0900
++++ b/sound/soc/codecs/gkd_es9018k2m.c	2026-12-27 15:21:25.654457912 +0900
+@@ -9,12 +9,16 @@
+  *
+  * The speaker and headphone amplifiers are separate GPIO-enabled paths;
+  * the headphone jack switch is polled and only the matching amplifier is
+- * enabled while a stream is running.
++ * enabled while a stream is running. A change is reported as a switch of an
++ * input device, and the DAC stays muted for a moment after it, so that user
++ * space can pause or set the volume of the other output before it is heard.
+  */
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
++#include <linux/input.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/regmap.h>
+ #include <linux/workqueue.h>
+ #include <sound/pcm_params.h>
+@@ -26,29 +30,50 @@
+ #define ES9018_REG_VOL_L	15
+ #define ES9018_REG_VOL_R	16
+ 
++#define JACK_POLL_MS		40
++#define JACK_HOLD_POLLS		12	/* about half a second */
++
+ struct gkd_es9018 {
+ 	struct regmap *map;
+ 	struct gpio_desc *speaker, *headphone, *detect;
+ 	struct delayed_work jack_work;
++	struct input_dev *input;
++	struct mutex lock;	/* playing, jack, hold and the mute bit */
+ 	bool playing;
++	int jack;
++	int hold;
+ };
+ 
+-static void gkd_es9018_outputs(struct gkd_es9018 *es)
++static int gkd_es9018_read_jack(struct gkd_es9018 *es)
+ {
+-	int jack = es->detect ? gpiod_get_value_cansleep(es->detect) : 0;
+-	bool playing = READ_ONCE(es->playing);
++	return es->detect && gpiod_get_value_cansleep(es->detect) > 0;
++}
+ 
+-	gpiod_set_value_cansleep(es->speaker, playing && jack == 0);
+-	gpiod_set_value_cansleep(es->headphone, playing && jack > 0);
++static void gkd_es9018_outputs(struct gkd_es9018 *es)
++{
++	gpiod_set_value_cansleep(es->speaker, es->playing && !es->jack);
++	gpiod_set_value_cansleep(es->headphone, es->playing && es->jack);
+ }
+ 
+ static void gkd_es9018_jack_work(struct work_struct *work)
+ {
+ 	struct gkd_es9018 *es = container_of(to_delayed_work(work),
+ 					     struct gkd_es9018, jack_work);
++	int jack = gkd_es9018_read_jack(es);
+ 
+-	gkd_es9018_outputs(es);
+-	schedule_delayed_work(&es->jack_work, msecs_to_jiffies(250));
++	mutex_lock(&es->lock);
++	if (jack != es->jack) {
++		es->jack = jack;
++		es->hold = JACK_HOLD_POLLS;
++		regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 1);
++		gkd_es9018_outputs(es);
++		input_report_switch(es->input, SW_HEADPHONE_INSERT, jack);
++		input_sync(es->input);
++	} else if (es->hold && !--es->hold && es->playing) {
++		regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 0);
++	}
++	mutex_unlock(&es->lock);
++	schedule_delayed_work(&es->jack_work, msecs_to_jiffies(JACK_POLL_MS));
+ }
+ 
+ static void gkd_es9018_stop(void *data)
+@@ -56,9 +81,11 @@
+ 	struct gkd_es9018 *es = data;
+ 
+ 	cancel_delayed_work_sync(&es->jack_work);
+-	WRITE_ONCE(es->playing, false);
++	mutex_lock(&es->lock);
++	es->playing = false;
+ 	gkd_es9018_outputs(es);
+ 	regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 1);
++	mutex_unlock(&es->lock);
+ }
+ 
+ static int gkd_es9018_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
+@@ -96,21 +123,25 @@
+ static int gkd_es9018_mute(struct snd_soc_dai *dai, int mute, int stream)
+ {
+ 	struct gkd_es9018 *es = snd_soc_component_get_drvdata(dai->component);
+-	int ret;
++	int ret = 0;
+ 
+ 	if (stream != SNDRV_PCM_STREAM_PLAYBACK)
+ 		return 0;
+ 
++	mutex_lock(&es->lock);
+ 	if (mute) {
+ 		ret = regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 1);
+-		WRITE_ONCE(es->playing, false);
++		es->playing = false;
+ 		gkd_es9018_outputs(es);
+ 	} else {
+-		WRITE_ONCE(es->playing, true);
++		es->playing = true;
+ 		gkd_es9018_outputs(es);
+ 		msleep(30);
+-		ret = regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 0);
++		/* After a change of the jack the poll ends the silence. */
++		if (!es->hold)
++			ret = regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 0);
+ 	}
++	mutex_unlock(&es->lock);
+ 	return ret;
+ }
+ 
+@@ -199,6 +230,23 @@
+ 	es->detect = devm_gpiod_get_optional(dev, "headphone-detect", GPIOD_IN);
+ 	if (IS_ERR(es->detect))
+ 		return dev_err_probe(dev, PTR_ERR(es->detect), "jack GPIO\n");
++	es->jack = gkd_es9018_read_jack(es);
++
++	ret = devm_mutex_init(dev, &es->lock);
++	if (ret)
++		return ret;
++	es->input = devm_input_allocate_device(dev);
++	if (!es->input)
++		return -ENOMEM;
++	es->input->name = "GKD350H Ultra Headphone Jack";
++	es->input->phys = "es9018k2m/jack";
++	es->input->id.bustype = BUS_HOST;
++	input_set_capability(es->input, EV_SW, SW_HEADPHONE_INSERT);
++	ret = input_register_device(es->input);
++	if (ret)
++		return ret;
++	input_report_switch(es->input, SW_HEADPHONE_INSERT, es->jack);
++	input_sync(es->input);
+ 
+ 	ret = regmap_multi_reg_write(es->map, gkd_es9018_init,
+ 				     ARRAY_SIZE(gkd_es9018_init));

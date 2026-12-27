@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_MX5KOS_PATH/package/mx5k-ebur128/Config.in"
+source "$BR2_EXTERNAL_MX5KOS_PATH/package/mx5k-player/Config.in"

@@ -1,0 +1,13 @@
+
+diff -urN a/init/initramfs.c b/init/initramfs.c
+--- a/init/initramfs.c	2026-12-27 15:36:56.100387153 +0900
++++ b/init/initramfs.c	2026-12-27 15:36:56.123100345 +0900
+@@ -737,7 +737,7 @@
+ #ifdef CONFIG_BLK_DEV_RAM
+ 		populate_initrd_image(err);
+ #else
+-		printk(KERN_EMERG "Initramfs unpacking failed: %s\n", err);
++		printk(KERN_DEBUG "Initramfs unpacking failed: %s\n", err);
+ #endif
+ 	}
+ }

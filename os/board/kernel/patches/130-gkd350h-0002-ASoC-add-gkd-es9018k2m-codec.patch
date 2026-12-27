@@ -1,0 +1,297 @@
+From: GKD350H Ultra port <noreply@localhost>
+Subject: [PATCH] ASoC: codecs: add GKD350H Ultra ES9018K2M DAC driver
+
+ES9018K2M DAC of the GameKiddy GKD350H Ultra. Besides the DAC setup it
+switches the GPIO-enabled speaker and headphone amplifiers according to
+the headphone jack switch, so only one output is active.
+
+--- a/sound/soc/codecs/Kconfig	2026-12-13 17:31:47.674735765 +0900
++++ b/sound/soc/codecs/Kconfig	2026-12-13 17:31:47.762253988 +0900
+@@ -2961,4 +2961,12 @@
+ 	select SND_SOC_LPASS_MACRO_COMMON
+ 	tristate "Qualcomm TX Macro in LPASS(Low Power Audio SubSystem)"
+ 
++config SND_SOC_GKD_ES9018K2M
++	tristate "GameKiddy GKD350H Ultra ES9018K2M DAC"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  Say Y here to enable the ES9018K2M DAC of the GameKiddy GKD350H
++	  Ultra, including its GPIO speaker / headphone output switching.
++
+ endmenu
+--- a/sound/soc/codecs/Makefile	2026-12-13 17:31:47.694735761 +0900
++++ b/sound/soc/codecs/Makefile	2026-12-13 17:31:47.762253988 +0900
+@@ -899,3 +899,5 @@
+ 
+ # Mux
+ obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
++snd-soc-gkd-es9018k2m-y := gkd_es9018k2m.o
++obj-$(CONFIG_SND_SOC_GKD_ES9018K2M)	+= snd-soc-gkd-es9018k2m.o
+--- a/sound/soc/codecs/gkd_es9018k2m.c	1970-01-01 09:00:00.000000000 +0900
++++ b/sound/soc/codecs/gkd_es9018k2m.c	1970-01-01 09:00:00.000000000 +0900
+@@ -0,0 +1,264 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * ES9018K2M DAC with speaker / headphone output switching, as wired on the
++ * GameKiddy GKD350H Ultra.
++ *
++ * The register setup matches the board's stock firmware. PCM width and
++ * volume register layout follow the GPL ES9018K2M driver by Satoru Kawase
++ * and Takahito Nishiara (2016).
++ *
++ * The speaker and headphone amplifiers are separate GPIO-enabled paths;
++ * the headphone jack switch is polled and only the matching amplifier is
++ * enabled while a stream is running.
++ */
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/regmap.h>
++#include <linux/workqueue.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/tlv.h>
++
++#define ES9018_REG_INPUT	1
++#define ES9018_REG_MUTE		7
++#define ES9018_REG_VOL_L	15
++#define ES9018_REG_VOL_R	16
++
++struct gkd_es9018 {
++	struct regmap *map;
++	struct gpio_desc *speaker, *headphone, *detect;
++	struct delayed_work jack_work;
++	bool playing;
++};
++
++static void gkd_es9018_outputs(struct gkd_es9018 *es)
++{
++	int jack = es->detect ? gpiod_get_value_cansleep(es->detect) : 0;
++	bool playing = READ_ONCE(es->playing);
++
++	gpiod_set_value_cansleep(es->speaker, playing && jack == 0);
++	gpiod_set_value_cansleep(es->headphone, playing && jack > 0);
++}
++
++static void gkd_es9018_jack_work(struct work_struct *work)
++{
++	struct gkd_es9018 *es = container_of(to_delayed_work(work),
++					     struct gkd_es9018, jack_work);
++
++	gkd_es9018_outputs(es);
++	schedule_delayed_work(&es->jack_work, msecs_to_jiffies(250));
++}
++
++static void gkd_es9018_stop(void *data)
++{
++	struct gkd_es9018 *es = data;
++
++	cancel_delayed_work_sync(&es->jack_work);
++	WRITE_ONCE(es->playing, false);
++	gkd_es9018_outputs(es);
++	regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 1);
++}
++
++static int gkd_es9018_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
++{
++	if ((fmt & SND_SOC_DAIFMT_FORMAT_MASK) != SND_SOC_DAIFMT_I2S)
++		return -EINVAL;
++	if ((fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) != SND_SOC_DAIFMT_BC_FC)
++		return -EINVAL;
++	return 0;
++}
++
++static int gkd_es9018_hw_params(struct snd_pcm_substream *substream,
++				struct snd_pcm_hw_params *params,
++				struct snd_soc_dai *dai)
++{
++	struct gkd_es9018 *es = snd_soc_component_get_drvdata(dai->component);
++	unsigned int bits;
++
++	switch (params_width(params)) {
++	case 16:
++		bits = 0x00;
++		break;
++	case 24:
++		bits = 0x40;
++		break;
++	case 32:
++		bits = 0x80;
++		break;
++	default:
++		return -EINVAL;
++	}
++	return regmap_update_bits(es->map, ES9018_REG_INPUT, 0xc0, bits);
++}
++
++static int gkd_es9018_mute(struct snd_soc_dai *dai, int mute, int stream)
++{
++	struct gkd_es9018 *es = snd_soc_component_get_drvdata(dai->component);
++	int ret;
++
++	if (stream != SNDRV_PCM_STREAM_PLAYBACK)
++		return 0;
++
++	if (mute) {
++		ret = regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 1);
++		WRITE_ONCE(es->playing, false);
++		gkd_es9018_outputs(es);
++	} else {
++		WRITE_ONCE(es->playing, true);
++		gkd_es9018_outputs(es);
++		msleep(30);
++		ret = regmap_update_bits(es->map, ES9018_REG_MUTE, 1, 0);
++	}
++	return ret;
++}
++
++static const struct snd_soc_dai_ops gkd_es9018_dai_ops = {
++	.set_fmt	= gkd_es9018_set_fmt,
++	.hw_params	= gkd_es9018_hw_params,
++	.mute_stream	= gkd_es9018_mute,
++};
++
++static struct snd_soc_dai_driver gkd_es9018_dai = {
++	.name = "gkd-es9018k2m",
++	.playback = {
++		.stream_name	= "Playback",
++		.channels_min	= 2,
++		.channels_max	= 2,
++		.rates		= SNDRV_PCM_RATE_8000_192000,
++		.formats	= SNDRV_PCM_FMTBIT_S16_LE |
++				  SNDRV_PCM_FMTBIT_S24_LE |
++				  SNDRV_PCM_FMTBIT_S32_LE,
++	},
++	.ops = &gkd_es9018_dai_ops,
++};
++
++static const DECLARE_TLV_DB_SCALE(gkd_es9018_volume_tlv, -12750, 50, 1);
++
++static const struct snd_kcontrol_new gkd_es9018_controls[] = {
++	SOC_DOUBLE_R_TLV("Digital Playback Volume", ES9018_REG_VOL_L,
++			 ES9018_REG_VOL_R, 0, 255, 1, gkd_es9018_volume_tlv),
++};
++
++static const struct snd_soc_dapm_widget gkd_es9018_widgets[] = {
++	SND_SOC_DAPM_DAC("DAC", "Playback", SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_OUTPUT("OUT"),
++};
++
++static const struct snd_soc_dapm_route gkd_es9018_routes[] = {
++	{ "OUT", NULL, "DAC" },
++};
++
++static const struct snd_soc_component_driver gkd_es9018_component = {
++	.controls		= gkd_es9018_controls,
++	.num_controls		= ARRAY_SIZE(gkd_es9018_controls),
++	.dapm_widgets		= gkd_es9018_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(gkd_es9018_widgets),
++	.dapm_routes		= gkd_es9018_routes,
++	.num_dapm_routes	= ARRAY_SIZE(gkd_es9018_routes),
++	.endianness		= 1,
++};
++
++static const struct regmap_config gkd_es9018_regmap = {
++	.reg_bits	= 8,
++	.val_bits	= 8,
++	.max_register	= 0x5d,
++	.cache_type	= REGCACHE_NONE,
++};
++
++/* Stock firmware configuration; the DAC starts muted (reg 7 bit 0). */
++static const struct reg_sequence gkd_es9018_init[] = {
++	{ 0, 0x00 }, { 1, 0x8c }, { 4, 0x00 }, { 5, 0x68 }, { 6, 0x42 },
++	{ 7, 0x81 }, { 8, 0x10 }, { 9, 0x00 }, { 10, 0x00 }, { 11, 0x02 },
++	{ 12, 0x5a }, { 13, 0x40 }, { 14, 0x8a }, { 15, 0x00 }, { 16, 0x00 },
++	{ 17, 0xff }, { 18, 0xff }, { 19, 0xff }, { 20, 0x7f }, { 21, 0x00 },
++};
++
++static int gkd_es9018_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gkd_es9018 *es;
++	int ret;
++
++	es = devm_kzalloc(dev, sizeof(*es), GFP_KERNEL);
++	if (!es)
++		return -ENOMEM;
++	i2c_set_clientdata(client, es);
++
++	es->map = devm_regmap_init_i2c(client, &gkd_es9018_regmap);
++	if (IS_ERR(es->map))
++		return PTR_ERR(es->map);
++
++	es->speaker = devm_gpiod_get(dev, "speaker-enable", GPIOD_OUT_LOW);
++	if (IS_ERR(es->speaker))
++		return dev_err_probe(dev, PTR_ERR(es->speaker), "speaker GPIO\n");
++	es->headphone = devm_gpiod_get(dev, "headphone-enable", GPIOD_OUT_LOW);
++	if (IS_ERR(es->headphone))
++		return dev_err_probe(dev, PTR_ERR(es->headphone), "headphone GPIO\n");
++	es->detect = devm_gpiod_get_optional(dev, "headphone-detect", GPIOD_IN);
++	if (IS_ERR(es->detect))
++		return dev_err_probe(dev, PTR_ERR(es->detect), "jack GPIO\n");
++
++	ret = regmap_multi_reg_write(es->map, gkd_es9018_init,
++				     ARRAY_SIZE(gkd_es9018_init));
++	if (ret)
++		return dev_err_probe(dev, ret, "DAC initialization\n");
++
++	INIT_DELAYED_WORK(&es->jack_work, gkd_es9018_jack_work);
++	ret = devm_add_action_or_reset(dev, gkd_es9018_stop, es);
++	if (ret)
++		return ret;
++
++	ret = devm_snd_soc_register_component(dev, &gkd_es9018_component,
++					      &gkd_es9018_dai, 1);
++	if (ret)
++		return ret;
++
++	schedule_delayed_work(&es->jack_work, msecs_to_jiffies(250));
++	return 0;
++}
++
++static void gkd_es9018_shutdown(struct i2c_client *client)
++{
++	gkd_es9018_stop(i2c_get_clientdata(client));
++}
++
++static int gkd_es9018_suspend(struct device *dev)
++{
++	struct gkd_es9018 *es = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&es->jack_work);
++	return 0;
++}
++
++static int gkd_es9018_resume(struct device *dev)
++{
++	struct gkd_es9018 *es = dev_get_drvdata(dev);
++
++	schedule_delayed_work(&es->jack_work, msecs_to_jiffies(250));
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(gkd_es9018_pm_ops, gkd_es9018_suspend,
++				gkd_es9018_resume);
++
++static const struct of_device_id gkd_es9018_of_match[] = {
++	{ .compatible = "gamekiddy,gkd-es9018k2m" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, gkd_es9018_of_match);
++
++static struct i2c_driver gkd_es9018_driver = {
++	.driver = {
++		.name		= "gkd-es9018k2m",
++		.of_match_table	= gkd_es9018_of_match,
++		.pm		= pm_sleep_ptr(&gkd_es9018_pm_ops),
++	},
++	.probe		= gkd_es9018_probe,
++	.shutdown	= gkd_es9018_shutdown,
++};
++module_i2c_driver(gkd_es9018_driver);
++
++MODULE_DESCRIPTION("GKD350H Ultra ES9018K2M DAC with output switching");
++MODULE_LICENSE("GPL");

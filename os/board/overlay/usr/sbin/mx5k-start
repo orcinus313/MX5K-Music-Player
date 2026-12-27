@@ -1,0 +1,47 @@
+#!/bin/sh
+# Mounts the card. On the first start it also makes the partition for the music, on what is left of the card.
+# Nothing but the disk that this system itself was started from is ever looked at.
+say() { echo "mx5k: $*" > /dev/kmsg; }
+
+root=
+for word in $(cat /proc/cmdline); do case $word in root=PARTUUID=*) root=${word#root=PARTUUID=};; esac; done
+disk=
+for part in /sys/class/block/*/partition; do
+    dir=${part%/partition}
+    grep -qi "^PARTUUID=$root\$" "$dir/uevent" 2>/dev/null && disk=$(basename "$(dirname "$(readlink -f "$dir")")")
+done
+[ -n "$root" ] && [ -n "$disk" ] || { say "the disk of the system was not found"; exit 1; }
+case $disk in *[0-9]) p=/dev/${disk}p;; *) p=/dev/$disk;; esac
+echo "$disk" > /run/mx5k-disk
+
+# Its controller must not go to sleep between two accesses. A card that is still at work then holds the line, the
+# clock that it needs cannot be started again, and each time it takes most of a second until the card is set up anew.
+host=$(readlink -f "/sys/class/block/$disk/device")
+case $host in */mmc_host/*)
+    host=${host%%/mmc_host/*}
+    echo on > "$host/power/control" && say "${host##*/} stays on";;
+esac
+
+mount -t ext4 -o noatime "${p}3" /settings || { say "no settings, they last until the device is turned off"; mount -t tmpfs tmpfs /settings; }
+
+if [ ! -b "${p}4" ]; then
+    say "first start: making the music partition on $disk"
+    sfdisk --relocate gpt-bak-std "/dev/$disk" > /run/first.log 2>&1
+    echo ',,EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' | sfdisk --no-reread --append "/dev/$disk" >> /run/first.log 2>&1
+    partx -a --nr 4 "/dev/$disk" >> /run/first.log 2>&1
+    i=0; while [ ! -b "${p}4" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+    [ -b "${p}4" ] && touch /settings/new-card && sync
+fi
+# Only right after it was made. A card that cannot be read later is never written over.
+if [ -b "${p}4" ] && [ -e /settings/new-card ]; then
+    mkfs.exfat -L MX5K "${p}4" >> /run/first.log 2>&1 && sync && rm /settings/new-card && sync
+fi
+if mount -t exfat -o noatime,iocharset=utf8,errors=remount-ro "${p}4" /card; then
+    mkdir -p /card/Music /card/MX5K
+else
+    say "the music partition cannot be read"
+    mount -t tmpfs -o size=1m tmpfs /card && mkdir -p /card/Music /card/MX5K
+fi
+# The last logs, for a look at what happened: this start and the one before.
+[ -e /card/MX5K/system.txt ] && mv -f /card/MX5K/system.txt /card/MX5K/system-old.txt
+{ cat /proc/cmdline; dmesg; cat /run/first.log 2>/dev/null; } > /card/MX5K/system.txt

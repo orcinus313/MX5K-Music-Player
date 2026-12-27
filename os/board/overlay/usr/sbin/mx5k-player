@@ -1,0 +1,18 @@
+#!/bin/sh
+# Started again by init whenever it ends. Three crashes within a minute turn into a pause, not into a flicker.
+now=$(cut -d. -f1 /proc/uptime)
+[ $((now - $(cat /run/mx5k-started 2>/dev/null || echo -60))) -lt 20 ] && sleep 5
+echo "$now" > /run/mx5k-started
+log=/card/MX5K/log.txt
+[ -e $log ] && mv -f $log /card/MX5K/log-old.txt
+# The clock of the device keeps UTC.
+export HOME=/settings SDL_VIDEODRIVER=dummy TZ=JST-9
+mkdir -p /settings/player
+/usr/bin/mx5kplayer --font /usr/share/mx5k/font.otf --data /settings/player --music /card/Music --pictures /card/MX5K > $log 2>&1
+code=$?
+echo "Ended with $code" >> $log
+dmesg > /card/MX5K/system.txt
+sync
+# The player asks for the end of the system by this number.
+[ $code -eq 10 ] && exec poweroff
+exit 0

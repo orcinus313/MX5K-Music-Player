@@ -1,0 +1,302 @@
+From: GKD350H Ultra port <noreply@localhost>
+Subject: [PATCH] power: supply: add Shunwei SH366103 fuel gauge driver
+
+Read-only battery monitor for the SH366103 gauge on the GameKiddy
+GKD350H Ultra (capacity, voltage, current, temperature, charge, cycles).
+
+--- a/drivers/power/supply/Kconfig	2026-12-13 13:06:04.555974044 +0900
++++ b/drivers/power/supply/Kconfig	2026-12-13 13:06:04.950438845 +0900
+@@ -1216,4 +1216,12 @@
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
++config BATTERY_SH366103
++	tristate "Shunwei SH366103 fuel gauge"
++	depends on I2C
++	help
++	  Say Y here to enable support for the read-only battery monitor
++	  of the Shunwei SH366103 fuel gauge, used on the GameKiddy
++	  GKD350H Ultra.
++
+ endif # POWER_SUPPLY
+--- a/drivers/power/supply/Makefile	2026-12-13 13:06:04.659973992 +0900
++++ b/drivers/power/supply/Makefile	2026-12-13 13:06:04.950438845 +0900
+@@ -136,3 +136,4 @@
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++obj-$(CONFIG_BATTERY_SH366103)	+= sh366103_battery.o
+--- a/drivers/power/supply/sh366103_battery.c	1970-01-01 09:00:00.000000000 +0900
++++ b/drivers/power/supply/sh366103_battery.c	1970-01-01 09:00:00.000000000 +0900
+@@ -0,0 +1,271 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Shunwei SH366103 fuel gauge (read-only battery monitor)
++ *
++ * Used on the GameKiddy GKD350H Ultra. The gauge is pre-configured by the
++ * vendor; this driver only reads SBS-like 16-bit word registers whose
++ * meaning was confirmed against the vendor (iUX) driver on hardware,
++ * with and without USB power.
++ */
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++#define SH366103_REG_TEMP		0x06	/* 0.1 K */
++#define SH366103_REG_VOLTAGE		0x08	/* mV */
++#define SH366103_REG_CHARGE_NOW		0x10	/* mAh */
++#define SH366103_REG_CHARGE_FULL	0x12	/* mAh */
++#define SH366103_REG_CURRENT		0x14	/* mA, signed */
++#define SH366103_REG_CYCLES		0x2a
++#define SH366103_REG_CAPACITY		0x2c	/* % */
++
++#define SH366103_POLL_MS		5000
++
++struct sh366103_sample {
++	int temp, voltage, current_ua, capacity, cycles, charge_now, charge_full;
++};
++
++struct sh366103 {
++	struct i2c_client *client;
++	struct power_supply *psy;
++	struct delayed_work work;
++	struct mutex lock;
++	struct sh366103_sample sample;
++	int error;
++};
++
++static int sh366103_word(struct sh366103 *gg, u8 reg, int *val)
++{
++	int ret = i2c_smbus_read_word_data(gg->client, reg);
++
++	if (ret < 0)
++		return ret;
++	*val = ret;
++	return 0;
++}
++
++static int sh366103_read(struct sh366103 *gg, struct sh366103_sample *s)
++{
++	int raw_current, ret;
++
++	memset(s, 0, sizeof(*s));
++	ret = sh366103_word(gg, SH366103_REG_TEMP, &s->temp) ?:
++	      sh366103_word(gg, SH366103_REG_VOLTAGE, &s->voltage) ?:
++	      sh366103_word(gg, SH366103_REG_CURRENT, &raw_current) ?:
++	      sh366103_word(gg, SH366103_REG_CAPACITY, &s->capacity) ?:
++	      sh366103_word(gg, SH366103_REG_CYCLES, &s->cycles) ?:
++	      sh366103_word(gg, SH366103_REG_CHARGE_NOW, &s->charge_now) ?:
++	      sh366103_word(gg, SH366103_REG_CHARGE_FULL, &s->charge_full);
++	if (ret)
++		return ret;
++
++	if (s->capacity > 100 || s->voltage < 2000 || s->voltage > 5000 ||
++	    s->temp < 2000 || s->temp > 4000)
++		return -ERANGE;
++
++	s->temp -= 2731;		/* 0.1 K -> 0.1 degC */
++	s->voltage *= 1000;		/* mV -> uV */
++	s->current_ua = (s16)raw_current * 1000;
++	s->charge_now *= 1000;		/* mAh -> uAh */
++	s->charge_full *= 1000;
++	return 0;
++}
++
++static void sh366103_poll(struct work_struct *work)
++{
++	struct sh366103 *gg = container_of(to_delayed_work(work), struct sh366103, work);
++	struct sh366103_sample s;
++	bool changed;
++	int error;
++
++	error = sh366103_read(gg, &s);
++	mutex_lock(&gg->lock);
++	changed = error != gg->error || (!error && memcmp(&gg->sample, &s, sizeof(s)));
++	gg->error = error;
++	if (!error)
++		gg->sample = s;
++	mutex_unlock(&gg->lock);
++
++	if (changed)
++		power_supply_changed(gg->psy);
++	schedule_delayed_work(&gg->work, msecs_to_jiffies(SH366103_POLL_MS));
++}
++
++static int sh366103_status(struct sh366103 *gg, const struct sh366103_sample *s)
++{
++	union power_supply_propval online = { };
++
++	if (s->current_ua > 10000)
++		return POWER_SUPPLY_STATUS_CHARGING;
++	if (s->current_ua < -10000)
++		return POWER_SUPPLY_STATUS_DISCHARGING;
++
++	power_supply_get_property_from_supplier(gg->psy, POWER_SUPPLY_PROP_ONLINE, &online);
++	if (online.intval)
++		return s->capacity >= 100 ? POWER_SUPPLY_STATUS_FULL :
++					    POWER_SUPPLY_STATUS_NOT_CHARGING;
++	return POWER_SUPPLY_STATUS_DISCHARGING;
++}
++
++static int sh366103_get_property(struct power_supply *psy,
++				 enum power_supply_property psp,
++				 union power_supply_propval *val)
++{
++	struct sh366103 *gg = power_supply_get_drvdata(psy);
++	struct sh366103_sample s;
++	int error;
++
++	mutex_lock(&gg->lock);
++	error = gg->error;
++	s = gg->sample;
++	mutex_unlock(&gg->lock);
++
++	if (psp == POWER_SUPPLY_PROP_PRESENT) {
++		val->intval = !error;
++		return 0;
++	}
++	if (error)
++		return error;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_STATUS:
++		val->intval = sh366103_status(gg, &s);
++		break;
++	case POWER_SUPPLY_PROP_TECHNOLOGY:
++		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
++		break;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		val->intval = s.capacity;
++		break;
++	case POWER_SUPPLY_PROP_CAPACITY_LEVEL:
++		val->intval = s.capacity >= 100 ? POWER_SUPPLY_CAPACITY_LEVEL_FULL :
++			      s.capacity <= 5 ? POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL :
++			      s.capacity <= 20 ? POWER_SUPPLY_CAPACITY_LEVEL_LOW :
++			      POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
++		break;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		val->intval = s.voltage;
++		break;
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++		val->intval = s.current_ua;
++		break;
++	case POWER_SUPPLY_PROP_TEMP:
++		val->intval = s.temp;
++		break;
++	case POWER_SUPPLY_PROP_CYCLE_COUNT:
++		val->intval = s.cycles;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_NOW:
++		val->intval = s.charge_now;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_FULL:
++		val->intval = s.charge_full;
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++
++static enum power_supply_property sh366103_props[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_CYCLE_COUNT,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++};
++
++static const struct power_supply_desc sh366103_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = sh366103_props,
++	.num_properties = ARRAY_SIZE(sh366103_props),
++	.get_property = sh366103_get_property,
++};
++
++static void sh366103_stop(void *data)
++{
++	struct sh366103 *gg = data;
++
++	cancel_delayed_work_sync(&gg->work);
++}
++
++static int sh366103_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct power_supply_config cfg = { .fwnode = dev_fwnode(dev) };
++	struct sh366103 *gg;
++	int ret;
++
++	gg = devm_kzalloc(dev, sizeof(*gg), GFP_KERNEL);
++	if (!gg)
++		return -ENOMEM;
++
++	gg->client = client;
++	mutex_init(&gg->lock);
++	i2c_set_clientdata(client, gg);
++
++	ret = sh366103_read(gg, &gg->sample);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to read gauge\n");
++
++	cfg.drv_data = gg;
++	gg->psy = devm_power_supply_register(dev, &sh366103_desc, &cfg);
++	if (IS_ERR(gg->psy))
++		return dev_err_probe(dev, PTR_ERR(gg->psy), "failed to register battery\n");
++
++	INIT_DELAYED_WORK(&gg->work, sh366103_poll);
++	ret = devm_add_action_or_reset(dev, sh366103_stop, gg);
++	if (ret)
++		return ret;
++	schedule_delayed_work(&gg->work, msecs_to_jiffies(SH366103_POLL_MS));
++
++	dev_info(dev, "battery %d%%, %d mV\n", gg->sample.capacity,
++		 gg->sample.voltage / 1000);
++	return 0;
++}
++
++static int sh366103_suspend(struct device *dev)
++{
++	struct sh366103 *gg = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&gg->work);
++	return 0;
++}
++
++static int sh366103_resume(struct device *dev)
++{
++	struct sh366103 *gg = dev_get_drvdata(dev);
++
++	schedule_delayed_work(&gg->work, 0);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(sh366103_pm_ops, sh366103_suspend, sh366103_resume);
++
++static const struct of_device_id sh366103_of_match[] = {
++	{ .compatible = "shunwei,sh366103" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sh366103_of_match);
++
++static struct i2c_driver sh366103_driver = {
++	.driver = {
++		.name = "sh366103-battery",
++		.of_match_table = sh366103_of_match,
++		.pm = pm_sleep_ptr(&sh366103_pm_ops),
++	},
++	.probe = sh366103_probe,
++};
++module_i2c_driver(sh366103_driver);
++
++MODULE_DESCRIPTION("Shunwei SH366103 fuel gauge driver");
++MODULE_LICENSE("GPL");

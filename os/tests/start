@@ -1,0 +1,21 @@
+#!/bin/sh
+# The first program in the virtual machine: what the device has and the machine has not, a shell for the test, and
+# then the system as it is.
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+if grep -q mx5k.wait /proc/cmdline; then
+    modprobe snd-aloop
+    sleep 1
+    /root/helper control > /root/control.txt 2>&1
+    /root/helper record /root/heard > /root/record.txt 2>&1 &
+    /root/helper jack > /root/jack.txt 2>&1 &
+    sleep 1
+fi
+if [ -e /root/tap.so ]; then
+    sed 's#^/usr/bin/mx5kplayer#LD_PRELOAD=/root/tap.so &#' /usr/sbin/mx5k-player > /root/mx5k-player
+    chmod +x /root/mx5k-player
+    mount --bind /root/mx5k-player /usr/sbin/mx5k-player
+fi
+umount /sys /proc
+setsid sh -c 'exec /bin/sh -i < /dev/ttyAMA0 > /dev/ttyAMA0 2>&1' &
+exec /sbin/init

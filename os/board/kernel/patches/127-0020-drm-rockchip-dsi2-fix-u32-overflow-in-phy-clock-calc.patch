@@ -1,0 +1,20 @@
+From: GKD350H Ultra port <noreply@localhost>
+Subject: [PATCH] drm/rockchip: dw-mipi-dsi2: fix u32 overflow in PHY clock calculation
+
+lane_rate_kbps * lanes * 1000 is evaluated in 32-bit arithmetic. For a
+1440x1600 panel at 172.8 MHz, 4 lanes, RGB888 in burst mode the lane rate
+is 1152000 kbps, so the product (4.6e9) wraps and the DCPHY is programmed
+for a ~13 MHz pixel clock instead of ~192 MHz, which shows up as noise on
+the panel. Do the multiplication in 64 bits.
+
+--- a/drivers/gpu/drm/rockchip/dw-mipi-dsi2-rockchip.c
++++ b/drivers/gpu/drm/rockchip/dw-mipi-dsi2-rockchip.c
+@@ -158,7 +158,7 @@
+ 	*lane_mbps = dsi2->lane_mbps;
+
+ 	if (dsi2->phy) {
+-		target_phyclk = DIV_ROUND_CLOSEST_ULL(lane_rate_kbps * lanes * 1000, bpp);
++		target_phyclk = DIV_ROUND_CLOSEST_ULL((u64)lane_rate_kbps * lanes * 1000, bpp);
+ 		phy_mipi_dphy_get_default_config(target_phyclk, bpp, lanes,
+ 						 &dsi2->phy_opts.mipi_dphy);
+ 	}

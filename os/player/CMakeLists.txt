@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(mx5kplayer LANGUAGES CXX)
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl2 SDL2_image SDL2_ttf)
+pkg_check_modules(CHIPS REQUIRED IMPORTED_TARGET alsa libdrm)
+pkg_check_modules(TAGS REQUIRED IMPORTED_TARGET taglib libebur128)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libswresample libavutil)
+add_executable(mx5kplayer main.cpp input.cpp view.cpp media.cpp library.cpp collections.cpp storage.cpp
+               transfer.cpp player.cpp engine.cpp source.cpp replaygain.cpp)
+# Tells in the log which source it was built from.
+set(PLAYER_BUILD "unknown" CACHE STRING "")
+set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS "PLAYER_BUILD=\"${PLAYER_BUILD}\"")
+target_compile_features(mx5kplayer PRIVATE cxx_std_17)
+target_compile_options(mx5kplayer PRIVATE -Wall -Wextra -Wpedantic)
+target_link_options(mx5kplayer PRIVATE -Wl,--as-needed)
+target_link_libraries(mx5kplayer PRIVATE PkgConfig::SDL PkgConfig::FFMPEG PkgConfig::CHIPS PkgConfig::TAGS Threads::Threads ${CMAKE_DL_LIBS})
+set_target_properties(mx5kplayer PROPERTIES SKIP_BUILD_RPATH TRUE)
