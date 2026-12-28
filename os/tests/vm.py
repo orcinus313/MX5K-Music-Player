@@ -1,5 +1,5 @@
 """Starts the image in a virtual machine and uses it by its keys. Tells nothing about the sound, the screen, the
-buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip>; see run.sh."""
+buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip|battery>; see run.sh."""
 import json
 import os
 from pathlib import Path
@@ -39,7 +39,15 @@ class Machine:
         self.heard = b""
         self.answers = b""
         self.order("qmp_capabilities")
-        # What is typed before the shell is there is lost.
+        # What is typed before the shell is there is lost, and may keep the line from hearing anything later.
+        end = time.monotonic() + 60
+        self.serial.settimeout(1)
+        while b"# " not in self.heard:
+            assert time.monotonic() < end and self.process.poll() is None, self.heard[-1500:].decode(errors="replace")
+            try:
+                self.heard += self.serial.recv(65536)
+            except socket.timeout:
+                pass
         for attempt in range(30):
             try:
                 self.shell("true", 2)
@@ -386,4 +394,65 @@ def nochip():
     vm.off(lambda: vm.key("power", hold=2600))
 
 
-{"boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip}[PART]()
+def battery():
+    """Numbers in the place of those of the gauge. The real gauge and charger are another matter."""
+    vm = Machine("mx5k.wait")
+    prepare(vm, "A")
+    vm.shell("" + END_PLAYER, 30)
+    def supply(percent, online=0, status="Discharging"):
+        # Each file at once, or half of it would be read.
+        vm.shell(f"cd /root/power; for f in 'battery/capacity {percent}' 'battery/status {status}' 'charger/online {online}'; do "
+                 "set -- $f; echo $2 > /root/new; mv /root/new $1; done; cd /")
+    vm.shell("mkdir -p /root/power/battery /root/power/charger; cd /root/power; echo Battery > battery/type; echo USB > charger/type; "
+             "echo 3500000 > battery/voltage_now; cd /")
+    supply(40)
+    vm.shell("mount --bind /root/power /sys/class/power_supply")
+    vm.ready()
+    vm.until(lambda: "Library: 7 songs" in vm.log(), "songs")
+    vm.key("e"); vm.key("down", times=2); vm.key("ret"); vm.key("ret"); vm.key("ret")
+    vm.until(lambda: "Playback: begins" in vm.log(), "sound")
+    supply(15)
+    time.sleep(12)
+    vm.picture("low")
+    assert "Battery:" not in vm.log(), vm.log()
+    supply(5)
+    vm.until(lambda: "Battery: 5 %" in vm.log(), "warning", 20)
+    time.sleep(2)
+    vm.picture("warning")
+    vm.key("x")
+    time.sleep(12)
+    vm.key("esc")
+    time.sleep(2)
+    vm.picture("seen")
+    assert vm.log().count(", low") == 1, vm.log()
+    passed("low battery: one warning")
+    supply(1)
+    vm.until(lambda: "nearly empty" in vm.log(), "nearly empty", 20)
+    time.sleep(1)
+    vm.picture("empty")
+    supply(4)
+    time.sleep(35)
+    assert "power off" not in vm.log() and "mx5kplayer" in vm.shell("ps"), vm.log()
+    passed("one wrong number does not switch off")
+    # The gauge still says that it empties, for little flows.
+    supply(1, 1)
+    vm.until(lambda: "charger in" in vm.log(), "charger", 20)
+    time.sleep(40)
+    assert "power off" not in vm.log() and "mx5kplayer" in vm.shell("ps"), vm.log()
+    vm.picture("charging")
+    passed("with a charger it stays on")
+    print(vm.log())
+    vm.off(lambda: supply(2))
+    passed("empty without a charger: power off by itself")
+    vm = Machine()
+    vm.ready()
+    rest = vm.shell("dmesg; cat /card/MX5K/log-old.txt")
+    assert "not properly unmounted" not in rest and "(vda3): recovery" not in rest, rest
+    assert ", power off" in rest and "Ended with 10" in rest, rest
+    time.sleep(1)
+    vm.picture("again")
+    passed("the card is clean after it")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+{"boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip, "battery": battery}[PART]()

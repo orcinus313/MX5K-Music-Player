@@ -1,4 +1,5 @@
 #include "view.hpp"
+#include "battery.hpp"
 #include "text.hpp"
 
 #include <SDL_image.h>
@@ -19,11 +20,12 @@ constexpr Theme themes[]{
     {{254, 248, 250, 255}, {250, 231, 237, 255}, {252, 238, 242, 255}, {64, 40, 48, 255}, {110, 78, 89, 255}, {186, 54, 98, 255}, {248, 203, 217, 255}, {233, 199, 210, 255}, {224, 146, 170, 255}, {222, 62, 108, 255}, {254, 248, 250, 238}, {254, 248, 250, 255}, {186, 54, 98, 255}},
     {{12, 17, 24, 255}, {22, 31, 43, 255}, {26, 37, 51, 255}, {236, 243, 250, 255}, {171, 190, 208, 255}, {104, 178, 255, 255}, {32, 64, 108, 255}, {51, 71, 89, 255}, {62, 104, 160, 255}, {244, 112, 136, 255}, {6, 9, 14, 232}, {12, 17, 24, 255}, {104, 178, 255, 255}}};
 static_assert(sizeof themes / sizeof *themes == ThemeCount, "a theme is missing");
-SDL_Color background, panel, rowColor, textColor, muted, accent, focusedColor, lineColor, ringColor, heartColor, shadeColor, titleColor, barColor;
+SDL_Color background, panel, rowColor, textColor, muted, accent, focusedColor, lineColor, ringColor, heartColor, shadeColor, titleColor, barColor, lowColor;
 void useTheme(int number) {
     const auto& t = themes[number];
     background = t.background; panel = t.panel; rowColor = t.row; textColor = t.text; muted = t.muted; accent = t.accent;
     focusedColor = t.focused; lineColor = t.line; ringColor = t.ring; heartColor = t.heart; shadeColor = t.shade; titleColor = t.title; barColor = t.bar;
+    lowColor = background.r > 128 ? SDL_Color{196, 24, 24, 255} : SDL_Color{255, 104, 92, 255};
 }
 const std::array<const char*, ThemeCount> themeNames{"標準", "黒と赤", "さくら", "青"};
 const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
@@ -74,6 +76,11 @@ std::string gainText(const GainState& g) {
     return tr("書き込み中 ") + std::to_string(g.album) + " / " + std::to_string(g.albums) + "  ·  " + g.name;
 }
 std::string batteryText(const Screen& s) { return tr("バッテリー ") + (s.battery < 0 ? "—" : std::to_string(s.battery) + "%"); }
+bool batteryLow(const Screen& s) { return s.battery >= 0 && s.battery <= BatteryLow && !s.powered; }
+std::string chargeText(const Screen& s) {
+    return s.charge == Charge::Now ? tr("バッテリーがありません。充電しないと、まもなく電源を切ります") :
+           s.charge == Charge::Soon ? tr("バッテリーが残りわずかです。充電してください") : "";
+}
 std::string outputText(const Screen& s) {
     return tr(s.headphones < 0 ? "本体の設定に従う" : s.headphones ? "有線ヘッドホン" : "本体スピーカー");
 }
@@ -522,11 +529,18 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
         text(tabs[i], tab.x + std::max(4, (tab.w - measure(tabs[i], Label)) / 2), tab.y + 2, tab.w - 8, Label, textColor);
     }
     if (s.page == Page::Playing) {
-        text(deviceVolumeText(p) + batteryText(s) +
-             (s.headphones < 0 ? "" : "   " + outputText(s)), 12, 48, width_ - 24, Tiny, muted);
+        int x = 12;
+        const auto part = [&](const std::string& words, SDL_Color color) {
+            text(words, x, 48, width_ - 12 - x, Tiny, color);
+            x += measure(words, Tiny);
+        };
+        part(deviceVolumeText(p), muted);
+        part(batteryText(s), batteryLow(s) ? lowColor : muted);
+        if (s.headphones >= 0) part("   " + outputText(s), muted);
         playing(s, p, art);
     } else rows(s, p);
-    const std::string told = tr(!s.notice.empty() ? s.notice : p.notice);
+    const std::string charge = chargeText(s);
+    const std::string told = !charge.empty() ? charge : tr(!s.notice.empty() ? s.notice : p.notice);
     const std::string confirm = confirmButton(s), back = backButton(s);
     std::string hint;
     if (s.page == Page::Playing)
@@ -540,7 +554,7 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
                  tr("   X 曲の情報") : "");
     hint = named(s, hint);
     // One line has to do: anything worth telling takes the place of the button hints.
-    text(told.empty() ? hint : told, 12, height_ - 30, width_ - 24, Tiny, told.empty() ? muted : accent);
+    text(told.empty() ? hint : told, 12, height_ - 30, width_ - 24, Tiny, told.empty() ? muted : charge.empty() ? accent : lowColor);
     if (s.overlay.kind == OverlayKind::None) return;
     if (s.overlay.kind == OverlayKind::Info) { songInfo(s); return; }
     overlay(s, p);
@@ -570,7 +584,7 @@ void View::transfer(const Screen& s) {
     const std::string battery = batteryText(s);
     const int batteryWidth = measure(battery, Tiny);
     text(s.overlay.title, x, 10, w - batteryWidth - 16, Body, textColor);
-    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, muted);
+    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, batteryLow(s) ? lowColor : muted);
     if (!t.error.empty() || t.blocked) {
         text(tr(t.blocked ? "番号の間違いが続いたため止めました" : t.error), x, 90, w, Label, accent, 2);
         if (t.blocked) text(tr("閉じてから、もう一度開いてください"), x, 130, w, Tiny, muted);
@@ -611,7 +625,7 @@ void View::receiver(const Screen& s, const Playback& p) {
     const std::string confirm = confirmButton(s), back = backButton(s), battery = batteryText(s);
     const int batteryWidth = measure(battery, Tiny);
     text(tr("Bluetoothレシーバー"), x, 10, w - batteryWidth - 16, Body, textColor);
-    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, muted);
+    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, batteryLow(s) ? lowColor : muted);
     std::string hint = back + tr(" 閉じる");
     if (r.stage == Stage::Starting || r.stage == Stage::Off) text(tr("Bluetoothを準備しています"), x, 90, w, Label, muted);
     else if (r.stage == Stage::Failed) text(tr("Bluetoothを使えません。閉じてから、もう一度開いてください"), x, 90, w, Label, accent, 2);
@@ -639,6 +653,7 @@ void View::receiver(const Screen& s, const Playback& p) {
         hint = confirm + tr(" 再生/停止   L2/R2 曲送り   ") + back + tr(" 切断して閉じる");
     }
     if (!s.overlay.warning.empty()) text(tr(s.overlay.warning), x, hintY - 72, w, Label, accent);
+    else if (const auto charge = chargeText(s); !charge.empty()) text(charge, x, hintY - 66, w, Tiny, lowColor);
     text(deviceVolumeText(p) + outputText(s), x, hintY - 34, w, Tiny, muted);
     text(hint, x, hintY, w, Tiny, muted);
 }

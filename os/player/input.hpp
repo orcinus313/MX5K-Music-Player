@@ -47,10 +47,10 @@ public:
         if (down) {
             held_ = true;
             press_ = event;
-            since_ = std::chrono::steady_clock::now();
         } else if (held_) {
-            // While the screen was drawn nobody asked due(), so the time counts here too.
-            late_ = due();
+            // While the screen was drawn nobody asked due(), so the time counts here too: that between the two
+            // events, for a short press during a slow picture is still a short one.
+            late_ = event.cbutton.timestamp - press_.cbutton.timestamp >= static_cast<Uint32>(ms_);
             held_ = false;
             pressed = !late_;
         }
@@ -62,7 +62,7 @@ public:
     // True once, when the button has been held long enough.
     bool due() {
         if (std::exchange(late_, false)) return true;
-        if (!held_ || std::chrono::steady_clock::now() - since_ < std::chrono::milliseconds(ms_)) return false;
+        if (!held_ || SDL_GetTicks() - press_.cbutton.timestamp < static_cast<Uint32>(ms_)) return false;
         held_ = false;
         return true;
     }
@@ -70,7 +70,6 @@ private:
     const int ms_;
     bool held_ = false, late_ = false;
     SDL_Event press_{};
-    std::chrono::steady_clock::time_point since_{};
 };
 
 // Holding up or down on the gamepad goes on through a list, left or right along the position.

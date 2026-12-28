@@ -32,6 +32,9 @@ constexpr int keyboardColumns = 12;
 // The search tells neither case nor hiragana and katakana apart and needs fewer keys.
 std::vector<std::string> keyboardKeys(int mode, bool search = false);
 
+// What to say of the battery.
+enum class Charge { Fine, Soon, Now };
+
 struct Screen {
     Page page = Page::Playing;
     int focus = 0, category = -1, seekPreview = -1;
@@ -42,6 +45,8 @@ struct Screen {
     GainState gain;
     int screenOff = 60;  // Seconds without a button before the screen goes dark; 0 for never.
     int headphones = -1, battery = -1;  // Unknown.
+    bool powered = false;
+    Charge charge = Charge::Fine;
     std::string query, settingsNotice;
     int group = -1, groupFocus = 0, album = -1, albumFocus = 0;
     std::string playlist, notice;

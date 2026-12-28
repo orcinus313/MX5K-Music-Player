@@ -28,6 +28,8 @@ inline std::string tr(const std::string& japanese) {
         {" 取消", " Cancel"},
         {"トラック  ", "Track  "},
         {"バッテリー ", "Battery "},
+        {"バッテリーが残りわずかです。充電してください", "The battery is low. Please charge it"},
+        {"バッテリーがありません。充電しないと、まもなく電源を切ります", "Battery empty. The power goes off soon without a charger"},
         {"有線ヘッドホン", "Headphones"},
         {"本体スピーカー", "Speaker"},
         // Button hints

@@ -1,5 +1,6 @@
 #pragma once
 // What the buttons do, and what is on the screen because of it.
+#include "battery.hpp"
 #include "collections.hpp"
 #include "device.hpp"
 #include "input.hpp"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 struct Options {
@@ -81,6 +83,12 @@ public:
         if (e.type == SDL_CONTROLLERBUTTONUP && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
             selectHeld = false;
         if (e.type == SDL_CONTROLLERBUTTONDOWN && !screen.active) return false;
+        // It was seen. The last warning stays.
+        if (e.type == SDL_CONTROLLERBUTTONDOWN && screen.charge == Charge::Soon &&
+            (screen.overlay.kind == OverlayKind::None || receiving())) {
+            screen.charge = Charge::Fine;
+            chargeSeen = true;
+        }
         if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
             selectHeld = true;
             send(Operation::Save);  // START may follow, and then there is no time for it.
@@ -122,6 +130,7 @@ public:
     }
     bool poll() {
         bool change = headphonesChanged();
+        change = std::exchange(chargeSeen, false) || change;
         if (!pictureWords.empty() && Clock::now() - pictureAt > std::chrono::seconds(3)) {
             beforePicture();
             pictureWords.clear();
@@ -142,10 +151,7 @@ public:
         }
         if (Clock::now() >= nextBattery) {
             nextBattery = Clock::now() + std::chrono::seconds(10);
-            int percent = -1;
-            SDL_GetPowerInfo(nullptr, &percent);
-            change = change || percent != screen.battery;
-            screen.battery = percent;
+            change = batteryChanged() || change;
         }
         if (!volumeShown.empty() && Clock::now() - volumeAt > std::chrono::seconds(2)) {
             if (screen.notice == volumeShown) screen.notice.clear();
@@ -844,6 +850,32 @@ private:
         }
         return change;
     }
+    // Warns once, and ends all in good order before the battery does it in the middle of a write. One wrong
+    // number of the gauge is not enough for that.
+    bool batteryChanged() {
+        const auto now = readBattery();
+        const auto before = std::tuple(screen.battery, screen.powered, screen.charge);
+        const bool known = now.percent >= 0 && !now.powered;
+        const auto tell = [&](const char* what) {
+            std::printf("Battery: %d %%,%s%s\n", now.percent, now.words.c_str(), what);
+        };
+        if (now.powered != screen.powered && screen.battery >= 0) tell(now.powered ? ", charger in" : ", charger out");
+        if (now.powered || now.percent > BatteryCharge) warned = false;
+        emptyTimes = known && now.percent <= BatteryEmpty ? emptyTimes + 1 : 0;
+        if (emptyTimes) {
+            screen.charge = Charge::Now;
+            tell(emptyTimes < 3 ? ", nearly empty" : ", power off");
+            if (emptyTimes >= 3) powerOff = quitting = true;
+        } else if (known && now.percent <= BatteryCharge) {
+            if (!std::exchange(warned, true)) {
+                screen.charge = Charge::Soon;
+                tell(", low");
+            } else if (screen.charge == Charge::Now) screen.charge = Charge::Fine;
+        } else screen.charge = Charge::Fine;
+        screen.battery = now.percent;
+        screen.powered = now.powered;
+        return before != std::tuple(screen.battery, screen.powered, screen.charge);
+    }
     void openTransfer() {
         closeOverlay();
         screen.notice.clear();
@@ -1188,6 +1220,8 @@ private:
     std::string volumeShown;
     std::atomic<bool> pulled{false};
     Clock::time_point pulledAt{}, nextBattery{};
+    bool warned = false, chargeSeen = false;
+    int emptyTimes = 0;  // One after the other.
     struct Moved {
         bool active = false, queue = false, sent = false;
         int from = 0, to = 0, id = -1;

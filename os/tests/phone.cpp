@@ -189,7 +189,13 @@ int main(int argc, char** argv) {
     } else {
         std::printf("PHONE knows it already\n");
     }
-    if (!call(method("org.bluez", device, "org.bluez.Device1", "Connect"), 30)) fail("not connected");
+    // Both ends are the same BlueZ here, and the first try after a new start of it sometimes fails at this end. A phone
+    // tries again too.
+    for (int tries = 1; !call(method("org.bluez", device, "org.bluez.Device1", "Connect"), 30); ++tries) {
+        if (tries == 4) fail("not connected");
+        std::printf("PHONE tries again\n");
+        for (int i = 0; i < 100; ++i) turn(20);
+    }
     const std::string pcm = "/org/bluealsa/hci1/dev_" + tail + "/a2dpsrc/sink";
     until("connected", [&] { return there(alsa, "/org/bluealsa", pcm); }, 20);
     const char* now = "";
