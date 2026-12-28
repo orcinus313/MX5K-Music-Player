@@ -1,6 +1,18 @@
 #!/bin/sh
 killall -q -TERM mx5kplayer
 i=0; while pidof mx5kplayer > /dev/null && [ $i -lt 80 ]; do sleep 0.1; i=$((i+1)); done
-/usr/sbin/mx5k-bluetooth stop  # Has nothing to do, unless the player has died.
+# What happened at the USB port since the start, for a device that was not found there.
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+{
+    date
+    grep -H . /sys/class/typec/*/data_role /sys/class/typec/*/power_role /sys/class/usb_role/*/role /sys/class/udc/*/state /sys/class/regulator/*/name
+    ls /sys/class/typec /sys/bus/usb/devices /sys/class/udc
+    echo "== charger"; cat /sys/kernel/debug/regmap/2-006b/registers
+    echo "== regulators"; cat /sys/kernel/debug/regulator/regulator_summary
+    echo "== port"; cat /sys/kernel/debug/usb/tcpm-*/log
+    echo "== kernel"; dmesg
+} > /card/MX5K/usb.txt 2>&1
+# They have nothing to do, unless the player has died.
+for part in bluetooth wifi usbdac; do /usr/sbin/mx5k-$part stop; done
 sync
 umount /card /settings 2>/dev/null || { mount -o remount,ro /card; mount -o remount,ro /settings; }

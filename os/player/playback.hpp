@@ -30,6 +30,7 @@ struct Playback {
     unsigned bits = 0, rate = 0, outputRate = 0, outputBits = 0;
     bool exact = false;  // The chip gets the samples of the file unchanged.
     int volume = 0;  // Decibels below the full level of the chip.
+    std::string dac;  // The name of the USB DAC that plays; empty for the outputs of the device.
     std::string notice, replayGain;
     std::vector<Song> queue, playlistSongs;
     std::vector<std::string> playlists;

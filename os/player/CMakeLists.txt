@@ -7,7 +7,7 @@ pkg_check_modules(CHIPS REQUIRED IMPORTED_TARGET alsa libdrm dbus-1)
 pkg_check_modules(TAGS REQUIRED IMPORTED_TARGET taglib libebur128)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libswresample libavutil)
 add_executable(mx5kplayer main.cpp input.cpp view.cpp media.cpp library.cpp collections.cpp storage.cpp
-               transfer.cpp player.cpp engine.cpp source.cpp replaygain.cpp receiver.cpp)
+               transfer.cpp player.cpp engine.cpp source.cpp replaygain.cpp receiver.cpp usbdac.cpp wifi.cpp)
 # Tells in the log which source it was built from.
 set(PLAYER_BUILD "unknown" CACHE STRING "")
 set_source_files_properties(main.cpp PROPERTIES COMPILE_DEFINITIONS "PLAYER_BUILD=\"${PLAYER_BUILD}\"")

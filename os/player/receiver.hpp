@@ -34,8 +34,8 @@ public:
     // Until all of it is off, after stop().
     void wait(int ms);
     void order(Order what);
-    // Decibels below the full level of the chip.
-    void volume(double decibels);
+    // Whether to play on a USB DAC, and decibels below its full level or that of the chip.
+    void output(bool external, double decibels);
     // The headphones are out: silence, until the phone or the user begins again.
     void mute(bool on);
     bool read(unsigned& revision, ReceiverState& state);
@@ -65,6 +65,7 @@ private:
     bool on_ = false, ending_ = false, idle_ = true;
     bool streaming_ = false;  // The thread of the sound holds a stream or is about to.
     bool sounds_ = false, muted_ = false;
+    bool external_ = false;
     double volume_ = -80, level_ = 1;  // Of the chip, and what the phone has set for itself.
     std::thread control_, player_;
 };

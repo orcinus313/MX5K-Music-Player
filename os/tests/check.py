@@ -149,4 +149,27 @@ def known():
     passed("the tone of the phone arrives clean, each side on its own")
 
 
-{"sound": sound, "gain": gain, "known": known}[sys.argv[1]]()
+
+def dac():
+    """The song as the USB DAC got it: 16 bits of each sample."""
+    want = (WORK / "wanted/C--01.flac.s32").read_bytes()
+    count = len(want) // 4
+    want = struct.pack(f"<{count}h", *(v >> 16 for v in struct.unpack(f"<{count}i", want)))
+    given = sorted(OUT.glob("given-*"))
+    print([(p.name, p.stat().st_size) for p in given])
+    assert any(want in p.read_bytes() for p in given), "not given to the driver as it is"
+    passed("every sample of 16 bits is given to the USB DAC as it is in the file")
+    heard = (WORK / "usb.wav").read_bytes()
+    print("in the USB DAC itself:", len(heard), "bytes, the whole song" if want in heard else "bytes, not the same or not without a gap")
+
+
+def port():
+    for name, rate in (("A--03.flac.s32", 96000), ("A--01.flac.s32", 44100)):
+        want = (WORK / "wanted" / name).read_bytes()
+        given = [p for p in OUT.glob("given-*") if p.name.endswith(f"-{rate}")]
+        print([(p.name, p.stat().st_size // 8) for p in given])
+        assert any(want in p.read_bytes() for p in given), f"{name} did not arrive as it is"
+    passed("what a computer sends goes to the driver of the chip as it is, at its own rate")
+
+
+{"dac": dac, "port": port, "sound": sound, "gain": gain, "known": known}[sys.argv[1]]()

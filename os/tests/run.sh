@@ -1,10 +1,10 @@
 #!/bin/bash
 # Tests an image without a device. Each part has a machine and a card of its own, so they run at once.
-# usage: run.sh <work-directory> <image> <new-output-directory> [boot|sound|gain|clear|bluetooth|known|nochip|battery ...]
+# usage: run.sh <work-directory> <image> <new-output-directory> [boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi ...]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(realpath "$1"); image=$(realpath "$2"); mkdir "$3"; out=$(realpath "$3"); shift 3
-[ $# -gt 0 ] || set -- boot sound gain clear bluetooth known nochip battery
+[ $# -gt 0 ] || set -- boot sound gain clear bluetooth known nochip battery dac port wifi
 base=/home/orcinus/GKD-Music-Player-build
 host=$(cat "$base/locks/container.id")
 me=$(id -u):$(id -g)
@@ -19,7 +19,7 @@ case " $* " in *" bluetooth "*|*" known "*)
         r=/build/host/aarch64-buildroot-linux-musl/sysroot/usr
         /build/host/bin/aarch64-linux-g++ -std=gnu++17 -O1 -Wall -I$r/include/dbus-1.0 -I$r/lib/dbus-1.0/include /tests/phone.cpp -o /work/phone -ldbus-1';;
 esac
-mkdir "$out/disk"; cp -r "$here/start" "$out/helper" "$out/tap.so" "$out/songs" $(ls "$out/btvirt" "$out/phone" 2>/dev/null) "$out/disk/"; chmod +x "$out/disk/start"
+mkdir "$out/disk"; cp -r "$here/start" "$out/helper" "$out/tap.so" "$out/songs" "$out/wanted" $(ls "$out/btvirt" "$out/phone" 2>/dev/null) "$out/disk/"; chmod +x "$out/disk/start"
 pids=()
 for part in "$@"; do
     (
@@ -33,7 +33,7 @@ for part in "$@"; do
         done
         rm "$place/card" "$place/extra"
         ln -s ../songs "$place/songs"; ln -s ../wanted "$place/wanted"
-        case $part in sound|gain|known)
+        case $part in sound|gain|known|dac|port)
             docker run --rm --network none --user "$me" -v "$here:/tests:ro" -v "$out:$out" -v "$place:/work" -v "$out/songs:/songs:ro" -v "$out/wanted:/wanted:ro" \
                 mx5kplayer-build:focal python3 -B /tests/check.py "$part";;
         esac

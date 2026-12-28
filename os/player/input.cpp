@@ -37,6 +37,8 @@ Action inputAction(const SDL_Event& event) {
         case SDL_CONTROLLER_BUTTON_Y: return Action::Y;
         case ButtonL2: return Action::PreviousSong;
         case ButtonR2: return Action::NextSong;
+        case SDL_CONTROLLER_BUTTON_GUIDE: return Action::Home;
+        case ButtonMenu: return Action::Menu;
         default: return Action::None;
         }
     }

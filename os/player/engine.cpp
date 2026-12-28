@@ -85,6 +85,22 @@ void Engine::volume(double decibels) {
     }
     writerWake_.notify_one();
 }
+void Engine::route(bool external, double decibels) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        external_ = external;
+        volume_ = std::min(0.0, decibels);
+        found_ = false;
+        next_ = {};
+        playRequest_ = false;
+        read_ = write_;
+        marks_.clear();
+        filling_ = true;
+        level_ = 0;
+        forget();
+    }
+    writerWake_.notify_one();
+}
 void Engine::gain(GainMode mode) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (mode == mode_) return;
@@ -109,7 +125,7 @@ Engine::State Engine::state() {
     now.token = mark.item.token;
     now.tags = mark.tags;
     now.ms = place(mark);
-    now.exact = mark.exact && outRate_ == mark.rate && !soft_ && static_cast<int>(mark.tags.bits) <= outBits_;
+    now.exact = mark.exact && outRate_ == mark.rate && (!soft_ || wanted() >= 0) && static_cast<int>(mark.tags.bits) <= outBits_;
     return now;
 }
 unsigned Engine::place(const Mark& mark) const {
@@ -148,7 +164,12 @@ bool Engine::begin(std::unique_lock<std::mutex>& lock, const Item& item) {
     // The rates are known when the chip is there. Until then nothing can be heard anyway.
     for (int i = 0; i < 50 && !found_; ++i) std::this_thread::sleep_for(20ms);
     auto fresh = std::make_unique<Source>();
-    const bool good = fresh->open(item.path, [this](int rate) { return found_ ? output_.rateFor(rate) : rate; }, item.ms);
+    std::vector<int> rates;
+    if (found_) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        rates = rates_;
+    }
+    const bool good = fresh->open(item.path, [rates](int rate) { return rates.empty() ? rate : Output::rateFor(rates, rate); }, item.ms);
     lock.lock();
     opening_ = 0;
     if (epoch != epoch_) return false;
@@ -268,20 +289,33 @@ void Engine::write() {
     sched_param first{};
     first.sched_priority = 20;
     if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &first) != 0) journal_.note("Sound: no priority");
-    while (!output_.find()) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        noOutput_ = playRequest_ || !marks_.empty() || opening_;
-        if (writerWake_.wait_for(lock, 300ms, [this] { return stopping_; })) return;
-    }
-    found_ = true;
     std::vector<std::int32_t> chunk;
     auto heard = Clock::now();  // When there was something to hear last.
     double gain = 0, nextGain = 0;  // The ReplayGain in the chip, and that of the song that is on its way there.
     Clock::time_point gainAt{};
     std::unique_lock<std::mutex> lock(mutex_);
-    soft_ = !output_.hasVolume();
-    noOutput_ = false;
     while (true) {
+        if (!found_) {
+            const bool external = external_;
+            lock.unlock();
+            output_.forget();
+            const bool good = output_.find(external);
+            lock.lock();
+            running_ = false;
+            faded_.notify_all();
+            outRate_ = outBits_ = 0;
+            if (stopping_) break;
+            if (external != external_) continue;
+            if (!good) {
+                noOutput_ = playRequest_ || !marks_.empty() || opening_;
+                writerWake_.wait_for(lock, 300ms, [&] { return stopping_ || external != external_; });
+                continue;
+            }
+            rates_ = output_.rates();
+            soft_ = !output_.hasVolume();
+            noOutput_ = false;
+            found_ = true;
+        }
         const auto sounds = [this] {
             const bool waits = !marks_.empty() && write_ > read_ && !paused_;
             return waits && (ended_ || !filling_ || write_ - read_ > static_cast<std::uint64_t>(marks_.front().rate) / 4);
@@ -289,27 +323,31 @@ void Engine::write() {
         if (!output_.isOpen()) {
             running_ = false;
             faded_.notify_all();
-            writerWake_.wait(lock, [&] { return stopping_ || sounds(); });
+            writerWake_.wait(lock, [&] { return stopping_ || !found_ || sounds(); });
             if (stopping_) break;
+            if (!found_) continue;
             const int rate = marks_.front().rate;
             gain = nextGain = marks_.front().gain;
             const double level = volume_ + gain;
             lock.unlock();
-            output_.volume(level);  // Before the first sound.
+            const bool set = output_.volume(level);  // Before the first sound.
             const bool good = output_.open(rate);
             lock.lock();
+            soft_ = !set;
             noOutput_ = !good;
             outRate_ = good ? rate : 0;
             outBits_ = good ? output_.bits() : 0;
             if (!good) {
                 journal_.note("Sound: the chip cannot be opened with " + std::to_string(rate) + " Hz");
-                writerWake_.wait_for(lock, 1s, [this] { return stopping_; });
+                writerWake_.wait_for(lock, 1s, [this] { return stopping_ || !found_; });
+                found_ = false;  // It may have gone.
                 continue;
             }
             running_ = true;
             level_ = 0;
             heard = Clock::now();
         }
+        if (!found_) continue;  // Another output is wanted.
         const auto now = Clock::now();
         chunk.resize(static_cast<std::size_t>(output_.period()) * 2);
         const int count = mix(chunk.data(), output_.period());

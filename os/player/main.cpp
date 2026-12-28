@@ -139,10 +139,9 @@ public:
         bool dirty = false;
         const auto& screen = app_.screen;
         // On Now Playing up and down choose a control, which is no list. Left and right go on only
-        // along the position and the volume.
+        // along the position.
         const bool playing = screen.page == Page::Playing && screen.overlay.kind == OverlayKind::None;
-        const bool volume = screen.page == Page::Settings && screen.overlay.kind == OverlayKind::None && screen.focus == VolumeRow;
-        if (repeat_.due() && (repeat_.sideways() ? (playing && screen.focus == 0) || volume : !playing))
+        if (repeat_.due() && (repeat_.sideways() ? playing && screen.focus == 0 : !playing))
             dirty = moveHeld_ ? app_.moveSong(repeat_.press().cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN ? 1 : -1) :
                                 app_.event(repeat_.press());
         if (holdB_.due()) {
@@ -189,7 +188,7 @@ public:
         if (event.type == SDL_CONTROLLERBUTTONDOWN) {
             const auto button = event.cbutton.button;
             const char* name = SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(button));
-            last_ = std::string("button ") + (button == ButtonL2 ? "L2" : button == ButtonR2 ? "R2" : name ? name : "?");
+            last_ = std::string("button ") + (button == ButtonL2 ? "L2" : button == ButtonR2 ? "R2" : button == ButtonMenu ? "menu" : name ? name : "?");
         } else if (event.type == SDL_KEYDOWN) {
             last_ = std::string("key ") + SDL_GetKeyName(event.key.keysym.sym);
         } else {
@@ -253,7 +252,7 @@ int run(const Options& opts, Panel& panel) {
                 // While music plays the button is for the screen only.
                 case Device::PowerShort:
                     if (blank.dark()) blank.light();
-                    else if (plays || app.busy() || app.receiving()) blank.blank(false);
+                    else if (plays || app.busy() || app.serving()) blank.blank(false);
                     else sleeps = true;
                     break;
                 case Device::PowerLong: app.powerOff = app.quitting = true; break;
@@ -286,7 +285,7 @@ int run(const Options& opts, Panel& panel) {
         }
         if (black && !blank.dark()) touched = Clock::now();
         // Without a button for a while the screen goes dark by itself.
-        if (app.screen.screenOff > 0 && !blank.dark() && Clock::now() - touched >= std::chrono::seconds(app.screen.screenOff)) {
+        if (app.screen.screenOff > 0 && !blank.dark() && !app.showsAddress() && Clock::now() - touched >= std::chrono::seconds(app.screen.screenOff)) {
             blank.blank(false);
             touched = Clock::now();
         }

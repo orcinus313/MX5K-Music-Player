@@ -43,6 +43,9 @@ song("04.flac", 192000, 24, 5, *FLAC24, album="A", track=4)
 song("05.m4a", 48000, 24, 6, "-c:a", "alac", "-sample_fmt", "s32p", "-bits_per_raw_sample", "24", album="A", track=5)
 song("06.wav", 48000, 24, 6, "-c:a", "pcm_s24le", album="A", track=6)
 song("07.flac", 44100, 16, 5, *FLAC16, album="A", track=7, channels=1)
+# For a USB DAC with 16 bits at 48 kHz.
+song("01.flac", 48000, 16, 30, *FLAC16, album="C", track=1)
+song("02.flac", 48000, 16, 20, *FLAC16, album="C", track=2)
 # For ReplayGain: each kind of file.
 kinds = {"1.flac": FLAC16, "2.mp3": ("-c:a", "libmp3lame", "-id3v2_version", "3"), "3.m4a": ("-c:a", "aac"), "4.ogg": ("-c:a", "libvorbis"),
          "5.opus": ("-c:a", "libopus"), "6.wav": ("-c:a", "pcm_s16le"), "7.aiff": ("-c:a", "pcm_s16be", "-write_id3v2", "1"),

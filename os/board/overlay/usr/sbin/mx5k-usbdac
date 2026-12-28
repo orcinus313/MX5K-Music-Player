@@ -1,0 +1,43 @@
+#!/bin/sh
+# Makes the USB port that of a sound card for a computer: start and stop. It is one only while its page is open.
+gadget=/sys/kernel/config/usb_gadget/mx5k
+
+stop() {
+    [ -d $gadget ] || return 0
+    echo > $gadget/UDC 2>/dev/null
+    rm -f $gadget/configs/c.1/uac2.mx5k
+    rmdir $gadget/configs/c.1/strings/0x409 $gadget/configs/c.1 $gadget/functions/uac2.mx5k $gadget/strings/0x409 $gadget
+}
+
+case $1 in
+start)
+    grep -q ' /sys/kernel/config ' /proc/mounts || mount -t configfs none /sys/kernel/config || exit 1
+    stop
+    set -e
+    mkdir $gadget; cd $gadget
+    # The numbers of the Linux project for a sound card.
+    echo 0x1d6b > idVendor; echo 0x0101 > idProduct; echo 0x0200 > bcdUSB
+    mkdir strings/0x409
+    echo MX5K > strings/0x409/manufacturer; echo MX5K > strings/0x409/product; echo 1 > strings/0x409/serialnumber
+    mkdir functions/uac2.mx5k
+    cd functions/uac2.mx5k
+    echo MX5K > function_name
+    # From the computer to here only, with 32 bits and each rate of the chip. Its volume stays with the computer and
+    # with the keys here, so that nothing is calculated on the way.
+    echo 3 > c_chmask; echo 0 > p_chmask; echo 4 > c_ssize
+    echo 44100,48000,88200,96000,176400,192000 > c_srate
+    echo async > c_sync
+    echo 0 > c_mute_present; echo 0 > c_volume_present
+    echo 8 > req_number
+    cd $gadget
+    mkdir -p configs/c.1/strings/0x409
+    echo MX5K > configs/c.1/strings/0x409/configuration
+    # It has a battery. A phone gives little.
+    echo 0xc0 > configs/c.1/bmAttributes; echo 100 > configs/c.1/MaxPower
+    ln -s functions/uac2.mx5k configs/c.1/
+    port=$(ls /sys/class/udc | head -n 1)
+    [ -n "$port" ] || { echo "USB DAC: no port"; exit 2; }
+    echo "$port" > UDC
+    ;;
+stop) stop;;
+esac

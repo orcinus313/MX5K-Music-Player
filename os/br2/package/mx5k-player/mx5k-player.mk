@@ -9,5 +9,9 @@ define MX5K_PLAYER_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 /assets/NotoSansCJKjp-Regular.otf $(TARGET_DIR)/usr/share/mx5k/font.otf
 	$(INSTALL) -D -m 0644 /assets/Noto-OFL.txt $(TARGET_DIR)/usr/share/mx5k/font-license.txt
 	$(INSTALL) -D -m 0644 /src/firmware/BCM4345C0.hcd $(TARGET_DIR)/lib/firmware/brcm/BCM4345C0.hcd
+	$(foreach chip,43455 43456,
+		$(INSTALL) -D -m 0644 /src/firmware/brcmfmac$(chip)-sdio.bin $(TARGET_DIR)/lib/firmware/brcm/brcmfmac$(chip)-sdio.bin
+		$(INSTALL) -D -m 0644 /src/firmware/nvram_ap6256.txt $(TARGET_DIR)/lib/firmware/brcm/brcmfmac$(chip)-sdio.txt
+	)
 endef
 $(eval $(cmake-package))

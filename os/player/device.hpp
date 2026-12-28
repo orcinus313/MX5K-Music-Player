@@ -94,7 +94,9 @@ private:
         case BTN_WEST: case KEY_Y: return SDL_CONTROLLER_BUTTON_Y;
         case BTN_SELECT: case KEY_BACKSPACE: return SDL_CONTROLLER_BUTTON_BACK;
         case BTN_START: case KEY_SPACE: return SDL_CONTROLLER_BUTTON_START;
-        case BTN_MODE: return SDL_CONTROLLER_BUTTON_GUIDE;
+        // On the device the menu button is the one that is called "mode", as the user found.
+        case BTN_TRIGGER_HAPPY1: case KEY_HOME: return SDL_CONTROLLER_BUTTON_GUIDE;
+        case BTN_MODE: case KEY_F1: return ButtonMenu;
         case BTN_TL: case KEY_Q: return SDL_CONTROLLER_BUTTON_LEFTSHOULDER;
         case BTN_TR: case KEY_E: return SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
         case BTN_TL2: case KEY_1: return ButtonL2;

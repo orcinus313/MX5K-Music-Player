@@ -1,0 +1,51 @@
+#!/bin/sh
+# The radio for Wi-Fi: start and stop, address when it is connected, and clock to set the time. It is on only while
+# a page needs it. What it writes tells no names and no passwords.
+log=/run/wifi.txt
+ends="udhcpc wpa_supplicant"
+
+stop() {
+    for name in $ends; do killall -q -TERM $name; done
+    i=0
+    while pidof $ends > /dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+    for name in $ends; do killall -q -KILL $name; done
+    [ -e /sys/class/net/wlan0 ] && { ip addr flush dev wlan0; ip link set wlan0 down; }
+    for name in brcmfmac_wcc brcmfmac_cyw brcmfmac_bca brcmfmac brcmutil; do grep -q "^$name " /proc/modules && rmmod $name; done
+    rm -rf /run/resolv.conf /run/wpa_supplicant /run/wpa.conf
+    [ -s $log ] && mv -f $log /card/MX5K/wifi.txt
+    return 0
+}
+
+case $1 in
+start)
+    stop
+    { date; modprobe brcmfmac; } > $log 2>&1
+    i=0
+    while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    [ -e /sys/class/net/wlan0 ] || { echo "no chip" >> $log; exit 2; }
+    # The channels that are allowed here.
+    printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=0\ncountry=JP\n' > /run/wpa.conf
+    ip link set wlan0 up >> $log 2>&1
+    wpa_supplicant -B -qq -D nl80211 -i wlan0 -c /run/wpa.conf >> $log 2>&1 || exit 3
+    i=0
+    while [ ! -e /run/wpa_supplicant/wlan0 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    ;;
+address)
+    killall -q udhcpc
+    # It stays, to keep the address for as long as the connection lasts.
+    udhcpc -i wlan0 -n -t 8 -T 2 -S -x hostname:mx5k >> $log 2>&1
+    ;;
+clock)
+    ntpd -n -q -p ntp.nict.jp -p pool.ntp.org >> $log 2>&1 &
+    job=$!
+    trap 'kill $job; exit 1' TERM
+    i=0
+    while kill -0 $job 2>/dev/null && [ $i -lt 200 ]; do sleep 0.1; i=$((i+1)); done
+    if kill $job 2>/dev/null; then echo "no answer from the time servers" >> $log; exit 4; fi
+    wait $job || exit 5
+    # The clock that goes on while the device is off. Without it the time is right until then.
+    hwclock -u -w >> $log 2>&1 || echo "the clock chip was not set" >> $log
+    exit 0
+    ;;
+stop) stop;;
+esac

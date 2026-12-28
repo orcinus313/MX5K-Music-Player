@@ -29,8 +29,8 @@ void useTheme(int number) {
 }
 const std::array<const char*, ThemeCount> themeNames{"標準", "黒と赤", "さくら", "青"};
 const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
-const std::array<std::string, SettingRows> settings{"音声出力", "再生設定", "音量", "画面の明るさ", "A/B・X/Yボタンの入れ替え", "言語 / Language",
-    "テーマ", "電源管理", "ライブラリ更新", "ReplayGainを全アルバムに書き込む", "Bluetoothレシーバー", "電源を切る"};
+const std::array<std::string, SettingRows> settings{"音声出力", "再生設定", "画面の明るさ", "A/B・X/Yボタンの入れ替え", "言語 / Language",
+    "テーマ", "電源管理", "ライブラリ更新", "ReplayGainを全アルバムに書き込む", "Bluetoothレシーバー", "PC・スマホのUSB DACになる", "Wi-Fiで曲を転送", "時計", "電源を切る"};
 const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
 // The hints name X and Y as they are without the swap.
@@ -66,10 +66,12 @@ std::string volumeText(const Playback& p) { return p.volume ? std::to_string(p.v
 std::string deviceVolumeText(const Playback& p) {
     return tr("音量 ") + volumeText(p) + "   ";
 }
-// What the chip really gets.
+bool gainOn(const Playback& p) { return !p.replayGain.empty() && p.replayGain != "off"; }
+// What the chip really gets. The volume is set behind that point, or "exact" is false. With ReplayGain nothing is said of
+// "unchanged" either, as the user wants it.
 std::string outputRateText(const Playback& p) {
     if (!p.outputRate) return "—";
-    return rateText(p.outputRate) + (p.exact ? tr(" · ビットパーフェクト") : "");
+    return rateText(p.outputRate) + (p.exact && !gainOn(p) ? tr(" · ビットパーフェクト") : "");
 }
 std::string gainText(const GainState& g) {
     if (!g.active) return tr("決定で、タグのない曲を計算して書き込む");
@@ -81,8 +83,8 @@ std::string chargeText(const Screen& s) {
     return s.charge == Charge::Now ? tr("バッテリーがありません。充電しないと、まもなく電源を切ります") :
            s.charge == Charge::Soon ? tr("バッテリーが残りわずかです。充電してください") : "";
 }
-std::string outputText(const Screen& s) {
-    return tr(s.headphones < 0 ? "本体の設定に従う" : s.headphones ? "有線ヘッドホン" : "本体スピーカー");
+std::string outputText(const Screen& s, const Playback& p) {
+    return !p.dac.empty() ? "USB DAC · " + p.dac : tr(s.headphones < 0 ? "本体の設定に従う" : s.headphones ? "有線ヘッドホン" : "本体スピーカー");
 }
 constexpr int HeartIcon = 6, RepeatOneIcon = 7;
 std::string repeatText(const Playback& p) {
@@ -367,7 +369,7 @@ void View::playing(const Screen& s, const Playback& p, const Art& art) {
     text(orDash(p.song.artist), x, top + 84, w, Label, accent);
     text(orDash(p.song.album), x, top + 116, w, Label, muted);
     text(tr("音源  ") + sourceText(p), x, top + 158, w, Tiny, textColor);
-    text(tr("出力  ") + outputRateText(p), x, top + 184, w, Tiny, muted);
+    text(tr("出力  ") + outputRateText(p) + (p.outputRate && gainOn(p) ? " · ReplayGain" : ""), x, top + 184, w, Tiny, muted);
     if (beside) {
         left = x;
         span = w;
@@ -449,7 +451,9 @@ void View::rows(const Screen& s, const Playback& p) {
     const int first = std::clamp(s.focus - (visible - 3), 0, std::max(0, count - visible));
     const std::string place = count > visible ? std::to_string(s.focus + 1) + " / " + std::to_string(count) : "";
     const int placeWidth = place.empty() ? 0 : measure(place, Tiny) + 16;
-    text(header, 12, 47, span, Title, textColor);
+    const int clockWidth = measure(s.clock, Tiny);
+    text(header, 12, 47, span - clockWidth - 16, Title, textColor);
+    text(s.clock, 12 + span - clockWidth, 54, clockWidth + 8, Tiny, muted);
     text(detail, 12, 88, span - placeWidth, Tiny, muted);
     if (!place.empty()) text(place, 12 + span - placeWidth + 16, 88, placeWidth, Tiny, accent);
     if (!count) text(tr("項目がありません"), 12, 136, span, Label, muted);
@@ -467,11 +471,13 @@ void View::rows(const Screen& s, const Playback& p) {
                 if (p.replayGain == label) note = tr("使用中");
             } else {
                 label = tr(settings[i]);
-                const std::array<std::string, SettingRows> notes{outputText(s) + "  ·  " + outputRateText(p), "ReplayGain · " + orDash(p.replayGain),
-                    (s.headphones < 0 ? "" : outputText(s) + "   ") + "←  " + volumeText(p) + "  →", "←  " + std::to_string(s.brightness) + " / 10  →", confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")),
+                const std::array<std::string, SettingRows> notes{outputText(s, p) + "  ·  " + outputRateText(p), "ReplayGain · " + orDash(p.replayGain),
+                    "←  " + std::to_string(s.brightness) + " / 10  →", confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")),
                     englishText ? "English" : "日本語", tr(themeNames[s.theme]) + tr("（決定で変更）"), screenOffText(s.screenOff),
                     s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status) + (s.library.count ? "  " + std::to_string(s.library.count) : ""),
-                    gainText(s.gain), tr("決定で、スマホの音をこの機器で鳴らす"), tr("電源ボタンの長押しでも切れます")};
+                    gainText(s.gain), tr("決定で、スマホの音をこの機器で鳴らす"),
+                    tr("決定で、USBでつないだ機器の音をこの機器で鳴らす"), tr("PCやスマホのブラウザーから送る"),
+                    (s.date.empty() ? "" : s.date + " " + s.clock + "   ") + tr("決定で、Wi-Fiにつないで合わせる"), tr("電源ボタンの長押しでも切れます")};
                 note = notes[i];
             }
         } else if (s.page == Page::Queue) {
@@ -530,13 +536,15 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
     }
     if (s.page == Page::Playing) {
         int x = 12;
+        const int end = width_ - 12 - measure(s.clock, Tiny);
+        text(s.clock, end, 48, width_ - end, Tiny, muted);
         const auto part = [&](const std::string& words, SDL_Color color) {
-            text(words, x, 48, width_ - 12 - x, Tiny, color);
+            text(words, x, 48, end - 12 - x, Tiny, color);
             x += measure(words, Tiny);
         };
         part(deviceVolumeText(p), muted);
         part(batteryText(s), batteryLow(s) ? lowColor : muted);
-        if (s.headphones >= 0) part("   " + outputText(s), muted);
+        if (s.headphones >= 0 || !p.dac.empty()) part("   " + outputText(s, p), muted);
         playing(s, p, art);
     } else rows(s, p);
     const std::string charge = chargeText(s);
@@ -561,13 +569,13 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
 }
 void View::present() { SDL_RenderPresent(renderer_); }
 
-std::vector<std::string> keyboardKeys(int mode, bool search) {
+std::vector<std::string> keyboardKeys(int mode, bool search, bool password) {
     static const std::array<const char*, 4> pages{
         "あ い う え お か き く け こ さ し す せ そ た ち つ て と な に ぬ ね の は ひ ふ へ ほ ま み む め も や ゆ よ ら り る れ ろ わ を ん が ぎ ぐ げ ご ざ じ ず ぜ ぞ だ ぢ づ で ど ば び ぶ べ ぼ ぱ ぴ ぷ ぺ ぽ ぁ ぃ ぅ ぇ ぉ ゃ ゅ ょ っ ー",
         "ア イ ウ エ オ カ キ ク ケ コ サ シ ス セ ソ タ チ ツ テ ト ナ ニ ヌ ネ ノ ハ ヒ フ ヘ ホ マ ミ ム メ モ ヤ ユ ヨ ラ リ ル レ ロ ワ ヲ ン ガ ギ グ ゲ ゴ ザ ジ ズ ゼ ゾ ダ ヂ ヅ デ ド バ ビ ブ ベ ボ パ ピ プ ペ ポ ァ ィ ゥ ェ ォ ャ ュ ョ ッ ヴ ー",
         "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9",
         "! # $ % & ' ( ) + , - . ; = @ [ ] ^ _ ` { } ~ ・ ！ ？ 「 」 （ ） ＋ 〜 ＆ ％ #"};
-    std::istringstream chars(!search ? pages[mode] : mode == 0 ? std::string(pages[0]) + " ゔ" :
+    std::istringstream chars(password && mode == 3 ? "! \" # $ % & ' ( ) * + , - . / : ; < = > ? @ [ \\ ] ^ _ ` { | } ~" : !search ? pages[mode] : mode == 0 ? std::string(pages[0]) + " ゔ" :
         mode == 2 ? "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9" : pages[mode]);
     std::vector<std::string> keys;
     for (std::string item; chars >> item;) keys.push_back(std::move(item));
@@ -576,15 +584,80 @@ std::vector<std::string> keyboardKeys(int mode, bool search) {
     return keys;
 }
 
+// The title of a page that covers everything, the time and the battery.
+void View::head(const Screen& s, const std::string& title) {
+    const int x = 20, w = width_ - 40;
+    const std::string battery = batteryText(s), clock = s.clock.empty() ? "" : s.clock + "   ";
+    const int batteryWidth = measure(battery, Tiny), clockWidth = measure(clock, Tiny);
+    text(title, x, 10, w - batteryWidth - clockWidth - 16, Body, textColor);
+    text(clock, x + w - batteryWidth - clockWidth, 14, clockWidth + 8, Tiny, muted);
+    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, batteryLow(s) ? lowColor : muted);
+}
+// The device as the USB DAC of a computer.
+void View::usbDac(const Screen& s, const Playback& p) {
+    using Stage = UsbDacState::Stage;
+    const auto& d = s.dac;
+    const int x = 20, w = width_ - 40, hintY = height_ - 38;
+    head(s, tr("PC・スマホのUSB DACになる"));
+    std::string hint = backButton(s) + tr(" 閉じる");
+    if (d.stage == Stage::Starting || d.stage == Stage::Off) text(tr("USBを準備しています"), x, 90, w, Label, muted);
+    else if (d.stage == Stage::Failed) text(tr("USB DACとして使えません。閉じてから、もう一度開いてください"), x, 90, w, Label, accent, 2);
+    else if (d.stage == Stage::Waiting) {
+        text(tr("USB-CのケーブルでPCやスマホにつなぎ、音声の出力先で次の名前を選んでください"), x, 70, w, Label, muted, 3);
+        text("MX5K", x, 170, w, Title, accent);
+    } else {
+        text(tr("PCやスマホにつながっています"), x, 70, w, Label, accent);
+        text(d.rate ? rateText(static_cast<unsigned>(d.rate)) : tr("音を待っています"), x, 120, w, Title, textColor);
+        text(d.muted ? tr("ヘッドホンが外れたため消音しました") : d.sounds ? tr("届いた音をそのままDACチップへ送っています") : tr("停止中"), x, 178, w, Tiny, d.muted ? accent : muted, 2);
+        if (d.muted) hint = confirmButton(s) + tr(" 消音を解除   ") + hint;
+    }
+    if (const auto charge = chargeText(s); !charge.empty()) text(charge, x, hintY - 66, w, Tiny, lowColor);
+    text(deviceVolumeText(p) + outputText(s, p), x, hintY - 34, w, Tiny, muted);
+    text(hint, x, hintY, w, Tiny, muted);
+}
+// The networks to choose from, and how the connection goes.
+void View::wifi(const Screen& s) {
+    using Stage = WifiState::Stage;
+    const auto& f = s.wifi;
+    const int x = 20, w = width_ - 40, hintY = height_ - 38;
+    head(s, s.overlay.title);
+    std::string hint = backButton(s) + tr(" 閉じる");
+    const auto told = [&](const std::string& words, SDL_Color color) { text(words, x, 90, w, Label, color, 3); };
+    if (f.stage == Stage::Off || f.stage == Stage::Starting) told(tr("Wi-Fiを準備しています"), muted);
+    else if (f.stage == Stage::Failed) told(tr("Wi-Fiを使えません。閉じてから、もう一度開いてください"), accent);
+    else if (f.stage == Stage::Searching) told(tr("Wi-Fiを探しています"), muted);
+    else if (f.stage == Stage::Connecting) {
+        told(tr("つないでいます"), muted);
+        text(f.name, x, 130, w, Title, accent, 2);
+        hint = backButton(s) + tr(" ほかのWi-Fiを選ぶ");
+    } else if (f.stage == Stage::Connected) told(f.clock == WifiState::Clock::Failed ? tr("時刻のサーバーから返事がありませんでした") : tr("時計を合わせています"), f.clock == WifiState::Clock::Failed ? accent : muted);
+    else {
+        text(f.error.empty() ? f.networks.empty() ? tr("Wi-Fiが見つかりません") : tr("つなぐWi-Fiを選んでください") : tr(f.error), x, 52, w, Tiny, f.error.empty() ? muted : accent);
+        const int top = 84, pitch = 52, count = static_cast<int>(f.networks.size()), visible = std::max(1, (hintY - 6 - top) / pitch);
+        const int first = std::clamp(s.overlay.focus - visible / 2, 0, std::max(0, count - visible));
+        for (int i = first; i < std::min(first + visible, count); ++i) {
+            const auto& one = f.networks[i];
+            const SDL_Rect r{x, top + (i - first) * pitch, w, 47};
+            box(r, i == s.overlay.focus ? focusedColor : rowColor);
+            if (i == s.overlay.focus) outline(r, accent);
+            // Four bars, as everywhere.
+            const int bars = one.signal > -55 ? 4 : one.signal > -65 ? 3 : one.signal > -75 ? 2 : 1;
+            for (int b = 0; b < 4; ++b) box({r.x + r.w - 40 + b * 7, r.y + 28 - b * 5, 5, 8 + b * 5}, b < bars ? accent : lineColor);
+            const std::string note = !one.usable ? tr("使えない方式") : one.known ? tr("登録済み") : one.open ? tr("暗号化なし") : "";
+            const int noteWidth = note.empty() ? 0 : measure(note, Tiny) + 16;
+            text(one.name, r.x + 14, r.y + 7, r.w - 70 - noteWidth, Label, one.usable ? textColor : muted);
+            text(note, r.x + r.w - 40 - noteWidth, r.y + 10, noteWidth, Tiny, one.known ? accent : muted);
+        }
+        if (count) hint = confirmButton(s) + tr(" つなぐ   ") + (f.networks[std::clamp(s.overlay.focus, 0, count - 1)].known ? named(s, tr("Y 登録を消す   ")) : "") + hint;
+    }
+    text(hint, x, hintY, w, Tiny, muted);
+}
 // Where to go with the browser, the number to enter there, and what is arriving.
 void View::transfer(const Screen& s) {
     const auto& t = s.transfer;
     const int x = 20, w = width_ - 40;
     const std::string hint = backButton(s) + tr(" 転送を終える");
-    const std::string battery = batteryText(s);
-    const int batteryWidth = measure(battery, Tiny);
-    text(s.overlay.title, x, 10, w - batteryWidth - 16, Body, textColor);
-    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, batteryLow(s) ? lowColor : muted);
+    head(s, tr("Wi-Fiで曲を転送"));
     if (!t.error.empty() || t.blocked) {
         text(tr(t.blocked ? "番号の間違いが続いたため止めました" : t.error), x, 90, w, Label, accent, 2);
         if (t.blocked) text(tr("閉じてから、もう一度開いてください"), x, 130, w, Tiny, muted);
@@ -622,10 +695,8 @@ void View::receiver(const Screen& s, const Playback& p) {
     using Stage = ReceiverState::Stage;
     const auto& r = s.receiver;
     const int x = 20, w = width_ - 40, hintY = height_ - 38;
-    const std::string confirm = confirmButton(s), back = backButton(s), battery = batteryText(s);
-    const int batteryWidth = measure(battery, Tiny);
-    text(tr("Bluetoothレシーバー"), x, 10, w - batteryWidth - 16, Body, textColor);
-    text(battery, x + w - batteryWidth, 14, batteryWidth + 8, Tiny, batteryLow(s) ? lowColor : muted);
+    const std::string confirm = confirmButton(s), back = backButton(s);
+    head(s, tr("Bluetoothレシーバー"));
     std::string hint = back + tr(" 閉じる");
     if (r.stage == Stage::Starting || r.stage == Stage::Off) text(tr("Bluetoothを準備しています"), x, 90, w, Label, muted);
     else if (r.stage == Stage::Failed) text(tr("Bluetoothを使えません。閉じてから、もう一度開いてください"), x, 90, w, Label, accent, 2);
@@ -654,7 +725,7 @@ void View::receiver(const Screen& s, const Playback& p) {
     }
     if (!s.overlay.warning.empty()) text(tr(s.overlay.warning), x, hintY - 72, w, Label, accent);
     else if (const auto charge = chargeText(s); !charge.empty()) text(charge, x, hintY - 66, w, Tiny, lowColor);
-    text(deviceVolumeText(p) + outputText(s), x, hintY - 34, w, Tiny, muted);
+    text(deviceVolumeText(p) + outputText(s, p), x, hintY - 34, w, Tiny, muted);
     text(hint, x, hintY, w, Tiny, muted);
 }
 // Three pages over the page below, which stays faintly visible: the file, its tags, and the
@@ -746,6 +817,8 @@ void View::overlay(const Screen& s, const Playback& p) {
     outline({6, 6, width_ - 12, height_ - 12}, accent);
     if (o.kind == OverlayKind::Transfer) { transfer(s); return; }
     if (o.kind == OverlayKind::Receiver) { receiver(s, p); return; }
+    if (o.kind == OverlayKind::Dac) { usbDac(s, p); return; }
+    if (o.kind == OverlayKind::Wifi) { wifi(s); return; }
     text(o.title, left, 10, span, Body, textColor);
     const auto list = [&](int top, int bottom) {
         const int count = static_cast<int>(o.items.size()), visible = std::max(1, (bottom - top) / 48);
@@ -767,7 +840,7 @@ void View::overlay(const Screen& s, const Playback& p) {
     box({left, 46, span, 38}, rowColor);
     text(o.value + o.composition + "│", left + 10, 47, span - 20, Body, textColor);
     text(tr(o.warning.empty() ? modes[o.keyboard] : o.warning), left, 86, span, Tiny, o.warning.empty() ? muted : accent);
-    const auto keys = keyboardKeys(o.keyboard, o.search);
+    const auto keys = keyboardKeys(o.keyboard, o.search, o.password);
     const int lines = std::max(1, (static_cast<int>(keys.size()) + keyboardColumns - 1) / keyboardColumns);
     const int pitchX = span / keyboardColumns, pitchY = std::min(44, (hintY - 4 - 114) / lines);
     for (int i = 0; i < static_cast<int>(keys.size()); ++i) {

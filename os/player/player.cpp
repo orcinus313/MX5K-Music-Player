@@ -1,6 +1,7 @@
 #include "player.hpp"
 #include "collections.hpp"
 #include "engine.hpp"
+#include "output.hpp"
 #include "storage.hpp"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr int quietest = -80;  // Decibels of the chip.
+constexpr int firstVolume = -40;  // Of headphones and USB DACs. Low, for the ears.
 constexpr std::size_t longestQueue = 100000;
 
 class Deck {
@@ -29,7 +31,10 @@ public:
         : music_(std::move(music)), stateFile_(data + "/state"), lists_(data + "/playlists") {
         std::error_code error;
         std::filesystem::create_directories(lists_, error);
+        dac_ = Output::dac();
         load();
+        if (dac_.card >= 0) tellDac();
+        engine_.route(dac_.card >= 0, volume());
         readLists();
     }
     ~Deck() { save(); }
@@ -53,6 +58,7 @@ public:
         }
         now.replayGain = gainName_;
         now.volume = volume();
+        now.dac = dac_.name;
         now.outputRate = static_cast<unsigned>(heard_.rate);
         now.outputBits = static_cast<unsigned>(heard_.bits);
         now.exact = heard_.exact;
@@ -169,6 +175,10 @@ public:
 
     // Looks at what is heard. True when something on the screen may have changed.
     void tick() {
+        if (std::chrono::steady_clock::now() >= lookAt_) {
+            lookAt_ = std::chrono::steady_clock::now() + 500ms;
+            if (const auto dac = Output::dac(); dac.card != dac_.card || dac.name != dac_.name || dac.id != dac_.id) route(dac);
+        }
         if (loaded_) {
             auto fresh = engine_.state();
             // While a song is opened again for a jump, what is known about it stays on the screen.
@@ -212,6 +222,25 @@ private:
     enum class State { Stopped, Playing, Paused };
     static constexpr const char* noOutput = "音声出力を開けません";
 
+    // A USB DAC has come or gone. The song goes on there, but it never goes on by itself in a loudspeaker.
+    void route(const Output::Dac& dac) {
+        const unsigned at = position();
+        if (dac.card < 0 && state_ == State::Playing) {
+            state_ = State::Paused;
+            message_ = "USB DACが外れたため一時停止しました";
+        } else if (dac.card >= 0) message_.clear();
+        dac_ = dac;
+        tellDac();
+        engine_.route(dac_.card >= 0, volume());
+        if (!loaded_) return;
+        const bool paused = state_ == State::Paused;
+        start(current_, at);
+        if (paused) { engine_.pause(true); state_ = State::Paused; }
+    }
+    void tellDac() {
+        if (dac_.card < 0) std::printf("USB DAC: gone\n");
+        else std::printf("USB DAC: connected, %s, %d dB\n", dac_.id.c_str(), volume());
+    }
     std::string path(const std::string& uri) const { return music_ + "/" + uri; }
     const Track* known(const std::string& uri) const {
         const auto at = tracks_.find(uri);
@@ -496,6 +525,7 @@ private:
         std::ostringstream text;
         text << "shuffle " << shuffle_ << "\nrepeat " << repeat_ << "\none " << one_ << "\nvolume " << volumes_[0] << "\nheadphones " << volumes_[1]
              << "\ngain " << gainName_ << "\nsingle " << single_ << "\n";
+        for (const auto& [id, level] : dacs_) text << "usbdac " << id << " " << level << "\n";
         const auto at = index(current_);
         if (at < queue_.size()) text << "current " << at << "\nms " << position() << "\n";
         for (const auto& item : queue_) if (item.uri.find('\n') == item.uri.npos) text << "song " << item.uri << "\n";
@@ -514,8 +544,13 @@ private:
             if (name == "shuffle") shuffle_ = number;
             else if (name == "repeat") repeat_ = number;
             else if (name == "one") one_ = number;
-            else if (name == "volume") volumes_ = {std::clamp(number, quietest, 0), std::clamp(number, quietest, 0)};
+            else if (name == "volume") volumes_[0] = volumes_[1] = std::clamp(number, quietest, 0);
             else if (name == "headphones") volumes_[1] = std::clamp(number, quietest, 0);
+            else if (name == "usbdac") {  // "dac" was one volume for all of them.
+                std::istringstream part(value);
+                std::string id;
+                if (int level = 0; part >> id >> level) dacs_[id] = std::clamp(level, quietest, 0);
+            }
             else if (name == "gain" && (value == "track" || value == "album" || value == "auto")) gainName_ = value;
             else if (name == "single") single_ = number;
             else if (name == "current") current = static_cast<std::size_t>(std::max(0, number));
@@ -529,7 +564,7 @@ private:
         arrange(current_);
         loudness();
     }
-    int& volume() { return volumes_[headphones_]; }
+    int& volume() { return dac_.card >= 0 ? dacs_.try_emplace(dac_.id, firstVolume).first->second : volumes_[headphones_]; }
     void loudness() {
         engine_.volume(volume());
     }
@@ -548,7 +583,10 @@ private:
     std::mt19937 random_{std::random_device{}()};
     State state_ = State::Stopped;
     int current_ = -1, lastId_ = 0, token_ = 0, nextToken_ = 0, nextId_ = 0, tagged_ = -1, reported_ = 0, failures_ = 0;
-    std::array<int, 2> volumes_{-20, -40};  // Of the speaker and of the headphones. Low at first, for the ears.
+    std::array<int, 2> volumes_{-20, firstVolume};  // Of the speaker and the headphones.
+    std::map<std::string, int> dacs_;               // Of each model of USB DAC that was ever connected.
+    Output::Dac dac_;
+    std::chrono::steady_clock::time_point lookAt_{};
     unsigned version_ = 1, resumeAt_ = 0;
     bool shuffle_ = false, repeat_ = false, one_ = false, single_ = false, headphones_ = false;
     bool loaded_ = false;  // The engine has the current song.
@@ -561,7 +599,7 @@ bool same(const Playback& a, const Playback& b) {
     return a.playing == b.playing && a.paused == b.paused && a.shuffle == b.shuffle && a.repeat == b.repeat &&
            a.repeatOne == b.repeatOne && a.single == b.single && a.song == b.song && a.elapsed == b.elapsed &&
            a.duration == b.duration && a.codec == b.codec && a.bits == b.bits && a.rate == b.rate &&
-           a.outputRate == b.outputRate && a.outputBits == b.outputBits && a.exact == b.exact && a.volume == b.volume && a.notice == b.notice && a.replayGain == b.replayGain &&
+           a.outputRate == b.outputRate && a.outputBits == b.outputBits && a.exact == b.exact && a.volume == b.volume && a.dac == b.dac && a.notice == b.notice && a.replayGain == b.replayGain &&
            a.queueVersion == b.queueVersion;
 }
 }

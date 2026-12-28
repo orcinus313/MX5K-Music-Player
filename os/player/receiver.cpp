@@ -1,14 +1,13 @@
 #include "receiver.hpp"
 #include "output.hpp"
 #include "resampler.hpp"
+#include "script.hpp"
 
 #include <dbus/dbus.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -22,7 +21,6 @@
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-extern char** environ;
 
 namespace {
 constexpr const char* bluez = "org.bluez";
@@ -425,8 +423,9 @@ void Receiver::order(Order what) {
     if (what == Order::Toggle) muted_ = false;
     if (orders_.size() < 16) orders_.push_back(what);
 }
-void Receiver::volume(double decibels) {
+void Receiver::output(bool external, double decibels) {
     std::lock_guard<std::mutex> lock(mutex_);
+    external_ = external;
     volume_ = std::min(0.0, decibels);
 }
 void Receiver::mute(bool on) {
@@ -457,16 +456,7 @@ void Receiver::tell(const ReceiverState& state) {
 }
 // The services are started and ended by a script. Starting may be broken off.
 bool Receiver::script(const char* what, bool canStop) {
-    pid_t child = 0;
-    char program[] = "/usr/sbin/mx5k-bluetooth";
-    char* const arguments[] = {program, const_cast<char*>(what), nullptr};
-    if (posix_spawn(&child, program, nullptr, nullptr, arguments, environ) != 0) return false;
-    int status = 0;
-    while (waitpid(child, &status, WNOHANG) == 0) {
-        if (canStop && !wanted()) { kill(child, SIGTERM); canStop = false; }
-        std::this_thread::sleep_for(50ms);
-    }
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return runScript("/usr/sbin/mx5k-bluetooth", what, canStop ? std::function<bool()>([this] { return wanted(); }) : nullptr);
 }
 void Receiver::run() {
     dbus_threads_init_default();
@@ -554,6 +544,7 @@ void Receiver::sound(Stream stream, unsigned number) {
     double level = 0, smooth = 0, sum = 0, worst = 0;
     int gaps = 0;
     bool waits = true, gone = false;  // Until enough is there.
+    bool external = false;
     auto heard = Clock::now(), report = heard + 60s;
     while (!gone) {
         double volume = 0, wantedLevel = 0;
@@ -561,6 +552,8 @@ void Receiver::sound(Stream stream, unsigned number) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (number != streamNumber_ || ending_) break;
             volume = volume_;
+            if (external != external_) { output.close(); waits = true; }
+            external = external_;
             wantedLevel = muted_ ? 0 : level_;
         }
         // Everything that has come.
@@ -590,7 +583,11 @@ void Receiver::sound(Stream stream, unsigned number) {
             const double most = stream.rate * enoughToStart;
             if (resampler->fill() > most) resampler->skip(static_cast<std::size_t>(resampler->fill() - most));
             if (resampler->fill() < stream.rate * (enoughToStart - 0.03)) continue;
-            if (!output.find() || !output.open(output.rateFor(stream.rate))) { std::this_thread::sleep_for(200ms); continue; }
+            if (!output.find(external) || (output.volume(volume), !output.open(output.rateFor(stream.rate)))) {
+                output.forget();
+                std::this_thread::sleep_for(200ms);
+                continue;
+            }
             heard = Clock::now();
         }
         const int rate = output.rate(), period = output.period();
@@ -637,7 +634,7 @@ void Receiver::sound(Stream stream, unsigned number) {
             for (std::size_t side = 0; side < 2; ++side)
                 samples[i * 2 + side] = static_cast<std::int32_t>(std::clamp(chunk[i * 2 + side] * level, -1.0, 1.0) * 2147483520.0);
         }
-        if (output.write(samples.data(), period) < 0) { output.close(); waits = true; }
+        if (output.write(samples.data(), period) < 0) { output.forget(); waits = true; }
         const auto now = Clock::now();
         {
             std::lock_guard<std::mutex> lock(mutex_);

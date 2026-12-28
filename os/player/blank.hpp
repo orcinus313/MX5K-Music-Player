@@ -58,8 +58,6 @@ public:
             return (event.type == SDL_TEXTINPUT || event.type == SDL_TEXTEDITING) && dark() ? Result::Drop : Result::Pass;
         const std::pair<bool, int> code{pad, pad ? static_cast<int>(event.cbutton.button) :
                                                    static_cast<int>(event.key.keysym.scancode)};
-        // Some handhelds send this hotkey together with SELECT. It must not end the hold.
-        if (pad && event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) return dark() ? Result::Drop : Result::Pass;
         const bool select = pad && event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK;
         if (event.type == SDL_CONTROLLERBUTTONUP || event.type == SDL_KEYUP) {
             if (select) {

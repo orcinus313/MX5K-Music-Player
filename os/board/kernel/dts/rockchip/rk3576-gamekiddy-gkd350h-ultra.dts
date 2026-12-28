@@ -308,7 +308,10 @@
 		vin-supply = <&vcc_3v3_s3>;
 	};
 
-	/* Enables the charger's boost (OTG) output */
+	/*
+	 * The charger's boost (OTG) output, for what is connected to the port. It
+	 * needs both: this pin and, before it, the bit in the charger's register.
+	 */
 	vbus5v0_typec: regulator-vbus5v0-typec {
 		compatible = "regulator-fixed";
 		enable-active-high;
@@ -318,7 +321,7 @@
 		regulator-max-microvolt = <5000000>;
 		regulator-min-microvolt = <5000000>;
 		regulator-name = "vbus5v0_typec";
-		vin-supply = <&vcc5v0_sys>;
+		vin-supply = <&usb_otg_vbus>;
 	};
 
 	vibrator {
@@ -866,6 +869,11 @@
 		ti,minimum-sys-voltage = <3500000>;
 		ti,boost-voltage = <5200000>;
 		ti,boost-max-current = <1600000>;
+
+		/* No voltages: this one can only be measured, not set. */
+		usb_otg_vbus: usb-otg-vbus {
+			regulator-name = "usb_otg_vbus";
+		};
 	};
 };
 

@@ -24,7 +24,7 @@ extern "C" int snd_pcm_hw_params_set_rate(snd_pcm_t* pcm, snd_pcm_hw_params_t* p
 extern "C" snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t* pcm, const void* data, snd_pcm_uframes_t frames) {
     static const auto next = real<decltype(snd_pcm_writei)>("snd_pcm_writei");
     const auto taken = next(pcm, data, frames);
-    if (taken > 0 && file) std::fwrite(data, 8, static_cast<std::size_t>(taken), file);  // 32 bits, two channels.
+    if (taken > 0 && file) std::fwrite(data, 1, static_cast<std::size_t>(snd_pcm_frames_to_bytes(pcm, taken)), file);
     if (taken < 0) std::fprintf(stderr, "TAP %ld\n", static_cast<long>(taken));
     return taken;
 }

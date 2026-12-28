@@ -1,5 +1,5 @@
 """Starts the image in a virtual machine and uses it by its keys. Tells nothing about the sound, the screen, the
-buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip|battery>; see run.sh."""
+buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi>; see run.sh."""
 import json
 import os
 from pathlib import Path
@@ -21,7 +21,7 @@ def passed(label):
 
 
 class Machine:
-    def __init__(self, extra=""):
+    def __init__(self, extra="", devices=()):
         for name in ("qmp", "serial"):
             Path(f"/tmp/{name}").unlink(missing_ok=True)
         script = "mount -t ext4 /dev/vdb /root; exec /bin/sh /root/start"
@@ -32,7 +32,7 @@ class Machine:
              "-drive", "file=/work/extra,format=raw,if=none,id=extra", "-device", "virtio-blk-device,drive=extra",
              "-drive", "file=/work/card,format=raw,if=none,id=card", "-device", "virtio-blk-device,drive=card",
              "-device", "virtio-gpu-pci,xres=1440,yres=1600", "-device", "virtio-keyboard-pci",
-             "-qmp", "unix:/tmp/qmp,server=on,wait=off", "-serial", "unix:/tmp/serial,server=on,wait=off", "-nic", "none", "-no-reboot"],
+             "-qmp", "unix:/tmp/qmp,server=on,wait=off", "-serial", "unix:/tmp/serial,server=on,wait=off", "-nic", "none", "-no-reboot", *devices],
             stdout=open(WORK / "qemu.txt", "a"), stderr=subprocess.STDOUT)
         self.qmp = self.connect("/tmp/qmp")
         self.serial = self.connect("/tmp/serial")
@@ -162,6 +162,7 @@ def boot():
     assert "kept" in vm.shell("cat /card/Music/note") and "kept" in vm.shell("cat /settings/note")
     rest = vm.shell("dmesg; cat /run/first.log")
     assert "first start" not in rest and "not properly unmounted" not in rest and '(vda3): recovery' not in rest, rest
+    assert "KERNEL 1" in vm.shell("echo KERNEL $(grep -c '^== kernel' /card/MX5K/usb.txt)"), vm.shell("ls -la /card/MX5K")
     passed("second start: everything kept, all file systems clean")
     print(vm.shell("free; ps -o pid,rss,comm,args; cat /proc/uptime"))
     vm.off(lambda: vm.key("power", hold=2600))
@@ -220,7 +221,7 @@ def gain():
     vm.until(lambda: "Library: 8 songs" in vm.log(), "songs")
     vm.shell("mkdir -p /root/dates; stat -c '%n %Y' /card/Music/B/* > /root/dates/before")
     # Settings, the row for all albums, the question, whose first answer changes nothing.
-    vm.key("q"); vm.key("down", times=9); vm.key("ret")
+    vm.key("q"); vm.key("down", times=8); vm.key("ret")
     time.sleep(1)
     vm.picture("question")
     vm.key("ret")
@@ -305,7 +306,7 @@ def bluetooth():
     vm = phone.vm
     assert phone.ended(), phone.daemons()
     passed("nothing of Bluetooth runs before the page is open")
-    vm.key("q"); vm.key("down", times=10)
+    vm.key("q"); vm.key("down", times=9)
     phone.page()
     vm.picture("waiting")
     phone.call("SBC")
@@ -349,7 +350,7 @@ def known():
     with SBC, for the encoder of AAC mixes a little of one side into the other."""
     phone = Phone()
     vm = phone.vm
-    vm.key("q"); vm.key("down", times=10)
+    vm.key("q"); vm.key("down", times=9)
     phone.page()
     phone.call("AAC")
     phone.told("PHONE number")
@@ -383,7 +384,7 @@ def known():
 def nochip():
     vm = Machine()
     vm.ready()
-    vm.key("q"); vm.key("down", times=10); vm.key("ret")
+    vm.key("q"); vm.key("down", times=9); vm.key("ret")
     vm.until(lambda: "Bluetooth: cannot be used" in vm.log(), "the end without a chip", 60)
     time.sleep(1)
     vm.picture("without")
@@ -455,4 +456,201 @@ def battery():
     vm.off(lambda: vm.key("power", hold=2600))
 
 
-{"boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip, "battery": battery}[PART]()
+
+def dac():
+    """A USB DAC that comes and goes while a song plays. It is one of the machine: 16 bits, 48 kHz only."""
+    vm = Machine("mx5k.wait", ["-device", "qemu-xhci,id=usb", "-audiodev", "wav,id=wav,path=/work/usb.wav,out.frequency=48000,out.format=s16"])
+    prepare(vm, "C")
+    vm.shell("" + END_PLAYER, 30)
+    vm.ready()
+    vm.until(lambda: "Library: 2 songs" in vm.log(), "songs")
+    volume = lambda: int(re.search(r"VOLUME (\d+)", vm.shell("/root/helper volume"))[1])
+    vm.key("e"); vm.key("down", times=2); vm.key("ret"); vm.key("ret"); vm.key("ret")
+    vm.until(lambda: "opened with 48000 Hz" in vm.log(), "sound")
+    time.sleep(2)
+    before = volume()
+    # The two buttons for the pages: settings, where the theme is changed, and back to the song.
+    vm.key("f1"); vm.key("down", times=5); vm.key("ret")
+    vm.until(lambda: "theme=red" in vm.shell("cat /settings/player/settings"), "settings by the menu button", 15)
+    vm.key("ret", times=3)
+    time.sleep(2)
+    vm.key("e"); vm.key("home")
+    time.sleep(1)
+    vm.key("ret")
+    vm.until(lambda: "Playback: ends" in vm.log(), "pause on the page of the song", 10)
+    passed("menu button: settings; home button: the song")
+    vm.key("ret")
+    vm.until(lambda: vm.log().count("Playback: begins") == 2, "goes on", 10)
+    vm.order("device_add", driver="usb-audio", id="dac", bus="usb.0", audiodev="wav")
+    vm.until(lambda: "USB DAC: connected" in vm.log() and "S16_LE" in vm.log(), "the song in the USB DAC", 20)
+    time.sleep(2)
+    assert "RUNNING" in vm.shell("cat /proc/asound/card*/pcm0p/sub0/status"), vm.log()
+    vm.picture("connected")
+    passed("a USB DAC is connected: the song goes on there")
+    # Another number in the place of its own makes it another model for the player.
+    told = lambda: re.findall(r"USB DAC: connected, (\S+), (-?\d+) dB", vm.log())
+    def swap(command, *wanted):
+        count = len(told())
+        vm.shell(command)
+        vm.until(lambda: len(told()) > count, "the other DAC", 15)
+        assert told()[-1] == wanted, (told(), wanted)
+        time.sleep(3)
+        vm.key("1", times=2)  # Or both songs would be over before the end of this.
+    other = "echo 1234:5678 > /root/usbid; mount --bind /root/usbid $(ls /proc/asound/card*/usbid)"
+    own = "umount $(ls /proc/asound/card*/usbid)"
+    assert told() == [("46f4:0002", "-40")], told()
+    vm.key("volumeup", times=10)
+    time.sleep(3)
+    swap(other, "1234:5678", "-40")
+    vm.key("volumeup", times=3)
+    time.sleep(3)
+    swap(own, "46f4:0002", "-30")
+    swap(other, "1234:5678", "-37")
+    swap(own, "46f4:0002", "-30")
+    passed("each USB DAC has a volume of its own")
+    vm.key("volumeup", times=40)
+    time.sleep(3)
+    vm.picture("full")
+    vm.key("1", times=2)  # The first song from its beginning, even when the second one has begun.
+    time.sleep(34)
+    assert "in the USB DAC" in vm.log(), vm.log()
+    print(vm.shell("dmesg | tail -40"))
+    vm.order("device_del", id="dac")
+    vm.until(lambda: "USB DAC: gone" in vm.log() and "Playback: ends" in vm.log().split("USB DAC: gone")[1], "pause when it has gone", 20)
+    time.sleep(3)
+    vm.picture("gone")
+    log = vm.log().split("USB DAC: gone")[1]
+    assert "opened with" not in log and "begins" not in log, log
+    passed("it is unplugged: pause, and nothing in the loudspeaker")
+    vm.key("ret")
+    vm.until(lambda: "opened with 48000 Hz, S32_LE" in vm.log().split("USB DAC: gone")[1], "on in the chip", 20)
+    time.sleep(2)
+    assert volume() == before, (before, volume())
+    passed("on in the chip, with the volume that it had there")
+    vm.key("1")
+    time.sleep(2)
+    vm.picture("quiet")
+    vm.key("f1")
+    time.sleep(1)
+    vm.picture("settings-quiet")
+    vm.key("home")
+    vm.key("volumeup", times=20)
+    time.sleep(3)
+    vm.picture("exact")
+    vm.key("f1")
+    time.sleep(1)
+    vm.picture("settings-exact")
+    vm.key("up", times=4); vm.key("ret"); vm.key("down"); vm.key("ret")
+    vm.until(lambda: "gain track" in vm.shell("cat /settings/player/state"), "ReplayGain on", 15)
+    time.sleep(1)
+    vm.picture("settings-gain")
+    vm.key("home")
+    time.sleep(2)
+    vm.picture("gain")
+    print(vm.log())
+    vm.order("device_add", driver="usb-audio", id="dac", bus="usb.0", audiodev="wav")
+    vm.until(lambda: told()[-1:] == [("46f4:0002", "0")] and "connected" in vm.log().split("USB DAC: gone")[1], "the DAC again", 20)
+    vm.shell(END_PLAYER, 30)
+    vm.ready()
+    assert told() == [("46f4:0002", "0")], told()
+    kept = vm.shell("grep usbdac /settings/player/state")
+    assert "usbdac 1234:5678 -37" in kept and "usbdac 46f4:0002 0" in kept, kept
+    passed("the volumes of the USB DACs are kept when it is unplugged and when the player starts again")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+def port():
+    """The page that makes the device a USB DAC. The machine has no such port, so a second loopback card stands for it."""
+    vm = Machine("mx5k.wait mx5k.port")
+    vm.ready()
+    said = vm.shell("mx5k-usbdac start; echo CODE $?; cd /sys/kernel/config/usb_gadget/mx5k; cat functions/uac2.mx5k/c_srate functions/uac2.mx5k/c_ssize "
+                    "functions/uac2.mx5k/p_chmask functions/uac2.mx5k/c_sync strings/0x409/product; ls configs/c.1; cd /; mx5k-usbdac stop; echo LEFT $(ls /sys/kernel/config/usb_gadget | wc -l)")
+    assert "no port" in said and "CODE 2" in said and "44100,48000,88200,96000,176400,192000" in said and "async" in said and "uac2.mx5k" in said, said
+    assert re.search(r"^LEFT 0\s*$", said, re.M), said
+    vm.key("f1"); vm.key("down", times=10); vm.key("ret")
+    vm.until(lambda: "USB DAC: cannot be used" in vm.log(), "the end without a port", 30)
+    time.sleep(1)
+    vm.picture("without")
+    vm.key("esc")
+    time.sleep(1)
+    passed("without a port the page says so and the player goes on")
+    vm.shell("printf '#!/bin/sh\\nexit 0\\n' > /root/yes; chmod +x /root/yes; mount --bind /root/yes /usr/sbin/mx5k-usbdac")
+    vm.key("ret")
+    vm.until(lambda: "USB DAC: waits for a computer" in vm.log(), "the page", 20)
+    time.sleep(1)
+    vm.picture("waiting")
+    for name, rate in (("A--03.flac.s32", 96000), ("A--01.flac.s32", 44100)):
+        vm.shell(f"(/root/helper computer /root/wanted/{name} {rate} > /root/computer.txt 2>&1 &)")
+        vm.until(lambda: f"USB DAC: {rate} Hz" in vm.log(), "sound", 20)
+        time.sleep(3)
+        vm.picture(f"rate{rate}")
+        vm.until(lambda: "sent" in vm.shell("cat /root/computer.txt"), "the end of it", 20)
+    vm.until(lambda: vm.log().count("USB DAC: the sound has ended") == 2, "the end", 20)
+    vm.key("home")
+    vm.key("esc")
+    time.sleep(2)
+    assert "closed" in vm.shell("cat /proc/asound/Loopback/pcm0p/sub0/hw_params"), vm.log()
+    print(vm.log())
+    passed("page closed: the chip is free")
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+def wifi():
+    """A network of the machine itself, with a password. The real radio is another matter."""
+    vm = Machine("mx5k.wifi")
+    vm.ready()
+    ended = lambda: not re.search(r"^\d+( \d+)*$", vm.shell("pidof wpa_supplicant udhcpc"), re.M) and "UP" not in vm.shell("ip link show wlan0").split(">")[0]
+    assert ended(), vm.shell("ps; ip link")
+    passed("Wi-Fi is off before its page is open")
+    vm.key("f1"); vm.key("down", times=11); vm.key("ret")
+    vm.until(lambda: "Wi-Fi: waits for a choice" in vm.log(), "the list", 60)
+    time.sleep(2)
+    vm.picture("list")
+    # BBBBBBBB is wrong, AAAAAAAA is right.
+    vm.key("ret"); time.sleep(1.5)
+    vm.key("right"); vm.key("ret", times=8)
+    time.sleep(2)
+    vm.picture("password")
+    vm.key("spc")
+    vm.until(lambda: vm.log().count("Wi-Fi: waits for a choice") == 2, "refused", 60)
+    time.sleep(2)
+    vm.picture("refused")
+    assert "Transfer" not in vm.log() and "wifi" not in vm.shell("ls /settings/player"), vm.log()
+    passed("a wrong password is told and not kept")
+    vm.key("ret"); time.sleep(1.5)
+    vm.key("ret", times=8); vm.key("spc")
+    vm.until(lambda: "Transfer: waiting on port 8080" in vm.log(), "the page for the songs", 60)
+    time.sleep(4)
+    vm.picture("transfer")
+    kept = vm.shell("ls -l /settings/player/wifi; cat /settings/player/wifi; ip addr show wlan0")
+    assert "-rw-------" in kept and "AAAAAAAA" not in kept and b"AAAAAAAA".hex() not in kept and "10.9.0.2" in kept, kept
+    assert "default via 10.9.0.254 dev wlan0" in vm.shell("ip route"), vm.shell("ip route; cat /run/wifi.txt")
+    assert "regulatory.db" not in vm.shell("dmesg"), vm.shell("dmesg | grep -i regul")
+    address = re.search(r"inet (10\.9\.0\.\d+)", kept)[1]
+    passed("connected with an address; the settings keep the key and not the password")
+    said = vm.shell(f"/root/helper send {address} 8080 1234 /root/songs/C/02.flac Neu/02.flac", 60)
+    assert "200 OK" in said, said
+    vm.until(lambda: "SAME" in vm.shell("cmp /root/songs/C/02.flac /card/Music/Neu/02.flac && echo SAME"), "the song", 20)
+    vm.until(lambda: "Clock: set" in vm.log(), "the clock", 40)
+    vm.until(lambda: "Library: 1 songs" in vm.log(), "the library", 30)
+    vm.picture("received")
+    passed("a song arrives, and the library knows it; the clock was set")
+    vm.key("home")
+    vm.key("esc")
+    vm.until(ended, "the end of Wi-Fi", 20)
+    assert "Transfer: closed, 1 files saved" in vm.log(), vm.log()
+    passed("page closed: Wi-Fi is off")
+    vm.key("down"); vm.key("ret")
+    vm.until(lambda: vm.log().count("Clock: set") == 2, "the clock by its own row", 60)
+    vm.until(ended, "the end of Wi-Fi", 20)
+    time.sleep(1)
+    vm.picture("clock")
+    passed("a known network needs no question; after setting the clock Wi-Fi is off")
+    rest = vm.log() + vm.shell("cat /card/MX5K/wifi.txt")
+    assert "AAAAAAAA" not in rest and "Netz" not in rest, rest
+    passed("the logs tell neither names nor passwords")
+    print(rest)
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+{"dac": dac, "port": port, "wifi": wifi, "boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip, "battery": battery}[PART]()

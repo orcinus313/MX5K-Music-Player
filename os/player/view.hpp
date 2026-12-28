@@ -7,6 +7,8 @@
 #include "replaygain.hpp"
 #include "songinfo.hpp"
 #include "transfer.hpp"
+#include "usbdac.hpp"
+#include "wifi.hpp"
 
 #include <array>
 #include <memory>
@@ -15,9 +17,8 @@
 #include <vector>
 
 enum class Page { Playing, Library, Queue, Settings };
-enum class OverlayKind { None, Menu, Name, Transfer, Info, Receiver };
-// Receiving songs over Wi-Fi comes back when this system has Wi-Fi. Until then its row is not shown.
-enum SettingRow { OutputRow, GainRow, VolumeRow, BrightnessRow, SwapRow, LanguageRow, ThemeRow, PowerRow, UpdateRow, WriteGainRow, ReceiverRow, QuitRow, SettingRows, TransferRow };
+enum class OverlayKind { None, Menu, Name, Transfer, Info, Receiver, Dac, Wifi };
+enum SettingRow { OutputRow, GainRow, BrightnessRow, SwapRow, LanguageRow, ThemeRow, PowerRow, UpdateRow, WriteGainRow, ReceiverRow, DacRow, TransferRow, ClockRow, QuitRow, SettingRows };
 // Their names in the file of the settings.
 constexpr int ThemeCount = 4;
 inline const std::array<const char*, ThemeCount> themeKeys{"standard", "red", "sakura", "blue"};
@@ -26,11 +27,12 @@ struct Overlay {
     std::string title, value, composition, warning;
     std::vector<std::string> items;
     int focus = 0, keyboard = 0;
-    bool limitReached = false, search = false;
+    bool limitReached = false, search = false, password = false;
 };
 constexpr int keyboardColumns = 12;
 // The search tells neither case nor hiragana and katakana apart and needs fewer keys.
-std::vector<std::string> keyboardKeys(int mode, bool search = false);
+// A password has only what is on every keyboard.
+std::vector<std::string> keyboardKeys(int mode, bool search = false, bool password = false);
 
 // What to say of the battery.
 enum class Charge { Fine, Soon, Now };
@@ -55,6 +57,9 @@ struct Screen {
     LibraryState library;
     TransferState transfer;
     ReceiverState receiver;
+    UsbDacState dac;
+    WifiState wifi;
+    std::string clock, date;  // Empty while the clock cannot be right.
     std::vector<std::size_t> matches, favorites;
     std::unordered_set<std::string> favoriteUris;  // The same songs, for lists that know only the file.
     std::unordered_map<std::string, Surface> covers;
@@ -100,6 +105,9 @@ private:
     int measure(const std::string& value, Style style);
     void transfer(const Screen&);
     void receiver(const Screen&, const Playback&);
+    void usbDac(const Screen&, const Playback&);
+    void wifi(const Screen&);
+    void head(const Screen&, const std::string& title);
     void songInfo(const Screen&);
     void albumCover(const Screen&, const Group&, SDL_Rect image);
 

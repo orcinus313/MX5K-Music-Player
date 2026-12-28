@@ -11,7 +11,9 @@
 #include "search.hpp"
 #include "storage.hpp"
 #include "text.hpp"
+#include "usbdac.hpp"
 #include "view.hpp"
+#include "wifi.hpp"
 
 #include <SDL.h>
 
@@ -21,6 +23,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -39,7 +42,8 @@ class App {
 public:
     explicit App(const Options& options)
         : opts(options), music(options.music), player(music, options.data), library(music, options.data), artwork(640, music),
-          thumbnails(112, music, options.data + "/thumbnails"), favorites(options.data + "/favorites"), gains(music, options.data) {
+          thumbnails(112, music, options.data + "/thumbnails"), favorites(options.data + "/favorites"), gains(music, options.data),
+          wifi(options.data + "/wifi") {
         loadChoices();
         player.send({Operation::Output, device.state() == 1});
         // The button to play is what one wants first.
@@ -56,10 +60,18 @@ public:
         send(Operation::Pause);
         send(Operation::Save);
         if (receiving()) { closeReceiver(); receiver.wait(8000); }
+        if (screen.overlay.kind == OverlayKind::Dac) { closeDac(); usbDac.wait(8000); }
+        if (online()) { closeWifi(); wifi.wait(8000); }
     }
+    // The radio is on, or about to be.
+    bool online() const { return screen.overlay.kind == OverlayKind::Wifi || screen.overlay.kind == OverlayKind::Transfer || screen.overlay.password; }
+    // One of the pages that do something for another device. The power button only darkens the screen there.
+    bool serving() const { return receiving() || online() || screen.overlay.kind == OverlayKind::Dac; }
     bool receiving() const { return screen.overlay.kind == OverlayKind::Receiver; }
-    // Files are being changed or a phone plays, and the device must not sleep.
-    bool busy() const { return screen.gain.active || (receiving() && screen.receiver.sounds); }
+    // Files are being changed or another device plays, and this one must not sleep.
+    bool busy() {
+        return screen.gain.active || (receiving() && screen.receiver.sounds) || screen.dac.sounds || transfer.busy();
+    }
     // Another song, whatever page or question the screen shows.
     void control(Action action) {
         if (receiving()) {
@@ -68,6 +80,7 @@ public:
             if (action == Action::PreviousSong) receiver.order(Receiver::Order::Previous);
             return;
         }
+        if (screen.overlay.kind == OverlayKind::Dac) return;  // The chip is taken.
         if (action == Action::NextSong) send(Operation::Next);
         if (action == Action::PreviousSong) send(Operation::PreviousOrRestart);
     }
@@ -177,6 +190,15 @@ public:
             if (screen.receiver.stage != ReceiverState::Stage::Connected) screen.overlay.warning.clear();
             change = change || receiving();
         }
+        if (usbDac.read(dacRevision, screen.dac)) change = true;
+        if (wifi.read(wifiRevision, screen.wifi)) {
+            wifiChanged();
+            change = true;
+        }
+        if (Clock::now() >= nextClock) {
+            nextClock = Clock::now() + std::chrono::seconds(1);
+            change = clockChanged() || change;
+        }
         Art thumb;
         if (thumbnails.read(thumb)) {
             thumbActive.clear();
@@ -211,7 +233,12 @@ public:
         }
         if (player.read(revision, playback)) {
             if (!volumeShown.empty()) showVolume();
-            receiver.volume(playback.volume);
+            receiver.output(!playback.dac.empty(), playback.volume);
+            if (playback.dac.empty()) usbDac.volume(playback.volume);
+            // The phone must not go on in the loudspeaker.
+            if (receiving() && !dacBefore.empty() && playback.dac.empty()) receiver.mute(true);
+            dacBefore = playback.dac;
+            external = !playback.dac.empty();
             keepMove();
             if (screen.overlay.kind == OverlayKind::Info && !infoLoaded && playback.details.uri == screen.info.song.uri) {
                 infoLoaded = true;
@@ -246,16 +273,18 @@ public:
     }
 
     // From anywhere, leaving whatever is open as "cancel" would.
-    void showPlaying() {
-        if (screen.overlay.kind == OverlayKind::Transfer || receiving()) return;
+    void showPage(Page page) {
+        if (serving()) return;
         closeOverlay();
         screen.seekPreview = -1;
-        if (screen.page == Page::Playing) return;
+        if (std::exchange(screen.chooseReplayGain, false)) screen.focus = GainRow;
+        if (screen.page == page) return;
         focus[static_cast<int>(screen.page)] = screen.focus;
-        screen.page = Page::Playing;
-        screen.focus = focus[static_cast<int>(Page::Playing)];
+        screen.page = page;
+        screen.focus = focus[static_cast<int>(page)];
         clampFocus();
     }
+    void showPlaying() { showPage(Page::Playing); }
     // Songs of the queue or of an open playlist are moved on the screen first. The player is told
     // once, when the button is let go, so that fast steps cannot take hold of another song.
     std::vector<Song>* movable() {
@@ -520,6 +549,7 @@ private:
     }
     // Without anything to look for there is no list to go back to.
     void cancelOverlay() {
+        if (screen.overlay.password) { openNetworks(); return; }
         const bool leave = screen.overlay.search && screen.query.empty();
         closeOverlay();
         if (!leave) return;
@@ -568,7 +598,8 @@ private:
     }
     void appendName(const std::string& chars) {
         auto& editor = screen.overlay;
-        if (editor.value.size() + chars.size() <= 180) editor.value += chars;
+        if (editor.password && editor.value.size() + chars.size() > 63) editor.warning = tr("パスワードは8〜63文字です");
+        else if (editor.value.size() + chars.size() <= 180) editor.value += chars;
         else {
             editor.limitReached = true;
             editor.warning = tr("名前は180バイトまでです");
@@ -583,6 +614,13 @@ private:
     void finishName() {
         auto& editor = screen.overlay;
         if (editor.limitReached) return;
+        if (editor.password) {
+            if (editor.value.size() < 8) { editor.warning = tr("パスワードは8〜63文字です"); return; }
+            const auto password = editor.value;
+            openNetworks();
+            wifi.join(wifiName, password);
+            return;
+        }
         if (editor.search) {
             screen.query = searchWords(editor.value).empty() ? "" : editor.value;
             cancelOverlay();
@@ -876,13 +914,116 @@ private:
         screen.powered = now.powered;
         return before != std::tuple(screen.battery, screen.powered, screen.charge);
     }
+    // Wi-Fi is on only while it is used: for songs, or to set the clock.
+    void openWifi(bool forClock) {
+        wifiForClock = forClock;
+        clockAsked = false;
+        screen.notice.clear();
+        openNetworks();
+        wifi.start();
+    }
+    void openNetworks() {
+        closeOverlay();
+        screen.overlay.kind = OverlayKind::Wifi;
+        screen.overlay.title = wifiForClock ? tr("時計") : tr("Wi-Fiで曲を転送");
+    }
+    void closeWifi() {
+        transfer.stop();
+        wifi.stop();
+        closeOverlay();
+    }
+    void wifiChanged() {
+        using Stage = WifiState::Stage;
+        const auto& now = screen.wifi;
+        if (now.stage == Stage::Connected && !std::exchange(clockAsked, true)) wifi.setClock();  // Costs nothing, whatever it is on for.
+        if (screen.overlay.kind != OverlayKind::Wifi) return;
+        // The list changes under the cursor, which stays with its network.
+        const auto at = std::find_if(now.networks.begin(), now.networks.end(), [&](const auto& one) { return one.name == wifiName; });
+        if (at != now.networks.end()) screen.overlay.focus = static_cast<int>(at - now.networks.begin());
+        else wifiAt();
+        if (now.stage != Stage::Connected) return;
+        if (!wifiForClock) openTransfer();
+        else if (now.clock == WifiState::Clock::Set) {
+            closeWifi();
+            nextClock = {};
+            screen.notice = "時計を合わせました";
+        }
+    }
+    const WifiNetwork* wifiAt() {
+        const auto& all = screen.wifi.networks;
+        screen.overlay.focus = std::clamp(screen.overlay.focus, 0, std::max(0, static_cast<int>(all.size()) - 1));
+        if (all.empty()) return nullptr;
+        wifiName = all[screen.overlay.focus].name;
+        return &all[screen.overlay.focus];
+    }
+    bool wifiInput(Action action) {
+        using Stage = WifiState::Stage;
+        const auto& now = screen.wifi;
+        if (action == Action::Back && now.stage == Stage::Connecting) { wifi.leave(); return true; }
+        if (action == Action::Back) { closeWifi(); return true; }
+        if (now.stage != Stage::Choosing) return false;
+        if (action == Action::Up || action == Action::Down) {
+            screen.overlay.focus += action == Action::Down ? 1 : -1;
+            wifiAt();
+            return true;
+        }
+        const auto* one = wifiAt();
+        if (!one) return false;
+        if (action == Action::Y && one->known) { wifi.forget(one->name); return true; }
+        if (action != Action::Confirm || !one->usable) return false;
+        // The password that is known was refused: it is asked for again.
+        const bool again = now.name == one->name && now.error == "パスワードが違うようです";
+        if (one->open || (one->known && !again)) { wifi.join(one->name, {}); return true; }
+        closeOverlay();
+        screen.overlay.kind = OverlayKind::Name;
+        screen.overlay.password = true;
+        screen.overlay.title = wifiName + tr(" のパスワード");
+        screen.overlay.keyboard = 2;
+        SDL_StartTextInput();
+        return true;
+    }
+    // The minute on the screen. A clock that has never been set shows none.
+    bool clockChanged() {
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_r(&now, &local);
+        char clock[8] = "", date[16] = "";
+        if (local.tm_year >= 125) {
+            std::strftime(clock, sizeof clock, "%H:%M", &local);
+            std::strftime(date, sizeof date, "%Y-%m-%d", &local);
+        }
+        const bool change = screen.clock != clock || screen.date != date;
+        screen.clock = clock;
+        screen.date = date;
+        return change;
+    }
+    // The music here stops, for there is one chip.
+    void openDac() {
+        if (!playback.dac.empty()) { screen.notice = "USB DACを外してから選んでください"; return; }
+        closeOverlay();
+        screen.notice.clear();
+        send(Operation::Pause);
+        send(Operation::Save);
+        usbDac.volume(playback.volume);
+        usbDac.start();
+        screen.overlay.kind = OverlayKind::Dac;
+    }
+    void closeDac() {
+        usbDac.stop();
+        closeOverlay();
+    }
+    bool dacInput(Action action) {
+        if (action == Action::Back) { closeDac(); return true; }
+        if (action != Action::Confirm && action != Action::Transport) return false;
+        usbDac.mute(false);
+        return true;
+    }
     void openTransfer() {
         closeOverlay();
         screen.notice.clear();
         transfer.start(music);
         transferOpened = Clock::now();
         screen.overlay.kind = OverlayKind::Transfer;
-        screen.overlay.title = tr("Wi-Fiで曲を転送");
     }
     bool transferInput(Action action) {
         if (action == Action::Transport) { send(Operation::Toggle); return true; }
@@ -891,8 +1032,7 @@ private:
             screen.overlay.warning = tr("受信中です。もう一度押すと中止して閉じます");
             return true;
         }
-        transfer.stop();
-        closeOverlay();
+        closeWifi();
         return true;
     }
     // The music here stops, for there is one chip.
@@ -901,7 +1041,7 @@ private:
         screen.notice.clear();
         send(Operation::Pause);
         send(Operation::Save);
-        receiver.volume(playback.volume);
+        receiver.output(!playback.dac.empty(), playback.volume);
         receiver.start();
         screen.overlay.kind = OverlayKind::Receiver;
     }
@@ -927,6 +1067,8 @@ private:
     bool overlayInput(Action action) {
         if (receiving()) return receiverInput(action);
         if (screen.overlay.kind == OverlayKind::Transfer) return transferInput(action);
+        if (screen.overlay.kind == OverlayKind::Wifi) return wifiInput(action);
+        if (screen.overlay.kind == OverlayKind::Dac) return dacInput(action);
         if (screen.overlay.kind == OverlayKind::Info) return infoInput(action);
         auto& editor = screen.overlay;
         if (action == Action::Back) { cancelOverlay(); return true; }
@@ -946,10 +1088,11 @@ private:
         if (action == Action::Y) {
             editor.keyboard = (editor.keyboard + 1) % 4;
             if (editor.search && editor.keyboard == 1) ++editor.keyboard;  // Hiragana finds katakana.
+            if (editor.password && editor.keyboard < 2) editor.keyboard = 2;
             editor.focus = 0;
             return true;
         }
-        const auto keys = keyboardKeys(editor.keyboard, editor.search);
+        const auto keys = keyboardKeys(editor.keyboard, editor.search, editor.password);
         if (action == Action::Confirm) {
             const auto& key = keys[editor.focus];
             if (key == "決定") finishName();
@@ -1023,6 +1166,10 @@ private:
             control(a);
             return true;
         }
+        if (a == Action::Home || a == Action::Menu) {
+            showPage(a == Action::Home ? Page::Playing : Page::Settings);
+            return true;
+        }
         if (screen.overlay.kind != OverlayKind::None) return overlayInput(a);
         if (a == Action::X) return openInfo();
         if (a == Action::Y && (screen.page == Page::Queue ||
@@ -1093,10 +1240,6 @@ private:
                 screen.focus = GainRow;
                 return true;
             }
-            if ((a == Action::Left || a == Action::Right) && screen.focus == VolumeRow && !screen.chooseReplayGain) {
-                send(Operation::VolumeStep, a == Action::Right ? 1 : -1);
-                return true;
-            }
             if ((a == Action::Left || a == Action::Right) && screen.focus == BrightnessRow && !screen.chooseReplayGain) {
                 screen.brightness = std::clamp(screen.brightness + (a == Action::Right ? 1 : -1), 1, 10);
                 saveChoices();
@@ -1123,7 +1266,9 @@ private:
             }
             case UpdateRow: library.update(); break;
             case WriteGainRow: askAllGains(); break;
-            case TransferRow: openTransfer(); break;
+            case TransferRow: openWifi(false); break;
+            case ClockRow: openWifi(true); break;
+            case DacRow: openDac(); break;
             case ReceiverRow: openReceiver(); break;
             case QuitRow: powerOff = quitting = true; break;
             default: return false;
@@ -1218,7 +1363,7 @@ private:
     bool gainWhole = false, gainMissing = false;
     Clock::time_point volumeAt{};
     std::string volumeShown;
-    std::atomic<bool> pulled{false};
+    std::atomic<bool> pulled{false}, external{false};
     Clock::time_point pulledAt{}, nextBattery{};
     bool warned = false, chargeSeen = false;
     int emptyTimes = 0;  // One after the other.
@@ -1233,7 +1378,14 @@ private:
     unsigned transferRevision = 0;
     Receiver receiver;
     unsigned receiverRevision = 0;
-    Clock::time_point transferOpened{};
+    UsbDac usbDac;
+    unsigned dacRevision = 0;
+    std::string dacBefore;  // The USB DAC that played until now.
+    Wifi wifi;
+    unsigned wifiRevision = 0;
+    bool wifiForClock = false, clockAsked = false;
+    std::string wifiName;  // Where the cursor is.
+    Clock::time_point transferOpened{}, nextClock{};
     bool infoLoaded = false;  // The tags of the song in screen.info were read.
     unsigned libraryRevision = 0;
     bool selectHeld = false;
@@ -1243,9 +1395,11 @@ private:
 public:
     // The last one, for its thread uses the others.
     Device device{[this](bool in) {
-        player.send({in ? Operation::Hush : Operation::Pause});
         player.send({Operation::Output, in});
+        if (external) return;  // Nothing changes for the USB DAC that plays.
+        player.send({in ? Operation::Hush : Operation::Pause});
         receiver.mute(!in);
+        usbDac.mute(!in);
         if (!in) pulled = true;
     }};
 };

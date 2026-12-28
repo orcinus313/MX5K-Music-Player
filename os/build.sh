@@ -17,18 +17,21 @@ if [ ! -e "$work/dl/done" ]; then
     tar -xJf "$exfat" -C "$work/src/exfatprogs" --strip-components=1
     touch "$work/dl/done"
 fi
-# The program of the Bluetooth chip, from the stock system of the user's own device: like the loader not for others,
-# so it is not kept in this repository.
-hcd=$work/src/firmware/BCM4345C0.hcd
-if [ ! -e "$hcd" ]; then
-    mkdir -p "$work/src/firmware"
+# The programs of the chip for Bluetooth and Wi-Fi, from the stock system of the user's own device: like the loader not
+# for others, so they are not kept in this repository. The chip says itself which of the two for Wi-Fi it needs.
+firmware=$work/src/firmware
+from=usr/lib/kernel-overlays/base/lib/firmware
+files="bcm4345c0.hcd:BCM4345C0.hcd fw_bcm43455c0_ag.bin:brcmfmac43455-sdio.bin fw_bcm43456c5_ag.bin:brcmfmac43456-sdio.bin nvram_ap6256.txt:nvram_ap6256.txt"
+missing=0; for file in $files; do [ -e "$firmware/${file#*:}" ] || missing=1; done
+if [ $missing = 1 ]; then
+    mkdir -p "$firmware"
     stock=$(mktemp -d "$work/stock-XXXXXX")
     mcopy -i /home/orcinus/gkd350h-work/stock/p1.img ::/SYSTEM "$stock/SYSTEM"
-    unsquashfs -q -n -d "$stock/out" "$stock/SYSTEM" usr/lib/kernel-overlays/base/lib/firmware/bcm4345c0.hcd
-    cp "$stock/out/usr/lib/kernel-overlays/base/lib/firmware/bcm4345c0.hcd" "$hcd"
+    unsquashfs -q -n -d "$stock/out" "$stock/SYSTEM" $(for file in $files; do echo "$from/${file%%:*}"; done)
+    for file in $files; do cp "$stock/out/$from/${file%%:*}" "$firmware/${file#*:}"; done
     rm -r "$stock"
 fi
-echo "9b0e748ceec2f57b68b9ea86263a1b7f5536228fed18937163d991516fb22323  $hcd" | sha256sum -c -
+(cd "$firmware" && sha256sum -c "$here/board/firmware.sha256")
 mkdir -p "$work/build"
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e TZ=UTC -e LC_ALL=C \
     -v "$base/src/buildroot-2026.08.2:/buildroot:ro" -v "$base/src/host-cmake/cmake/data:/cmake:ro" \

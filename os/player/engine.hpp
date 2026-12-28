@@ -43,6 +43,9 @@ public:
     // Nothing is heard for a moment. The song waits meanwhile.
     void hush();
     void volume(double decibels);
+    // Another output: the chip here, or a USB DAC. What was playing has to be started again. The volume belongs to
+    // the new one, and nothing is heard there before it has it.
+    void route(bool external, double decibels);
     void gain(GainMode mode);
     State state();
 
@@ -81,7 +84,9 @@ private:
     int failed_ = 0, outRate_ = 0, outBits_ = 0;
     bool soft_ = false;   // The chip has no volume of its own.
     std::unique_ptr<Source> source_;  // Used by the reading thread only.
-    Output output_;                   // Used by the writing thread only, but for the rates that it knows.
-    std::atomic<bool> found_{false};
+    Output output_;                   // Used by the writing thread only.
+    std::vector<int> rates_;          // Those that it knows.
+    bool external_ = false;           // Which output is wanted.
+    std::atomic<bool> found_{false};  // It is there.
     std::thread reader_, writer_;
 };

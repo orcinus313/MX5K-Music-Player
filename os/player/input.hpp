@@ -6,12 +6,12 @@
 #include <string>
 #include <utility>
 
-enum class Action { Up, Down, Left, Right, Confirm, Back, TabLeft, TabRight, Transport, X, Y, Quit, None, PreviousSong, NextSong };
+enum class Action { Up, Down, Left, Right, Confirm, Back, TabLeft, TabRight, Transport, X, Y, Quit, None, PreviousSong, NextSong, Home, Menu };
 Action inputAction(const SDL_Event& event);
 
 // SDL reports L2 and R2 as axes. This turns each pull into one press and one release of a
 // button of our own, so that they take the same way as every other button.
-constexpr Uint8 ButtonL2 = 200, ButtonR2 = 201;
+constexpr Uint8 ButtonL2 = 200, ButtonR2 = 201, ButtonMenu = 202;
 class Triggers {
 public:
     // False for movement in between, which is not worth an event.
