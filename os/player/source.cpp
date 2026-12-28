@@ -90,27 +90,33 @@ bool isMusicFile(const std::string& name) {
            std::any_of(known.begin(), known.end(), [&](const char* end) { return strcasecmp(name.c_str() + dot, end) == 0; });
 }
 
-double gainFactor(const Tags& tags, GainMode mode) {
-    if (mode == GainMode::Off) return 1;
-    const auto value = [&](const char* plain, const char* r128, double& level) {
-        const auto text = comment(tags, {plain}), other = comment(tags, {r128});
+GainTags gainTags(const Tags& tags) {
+    const auto level = [&](std::initializer_list<const char*> plain, const char* r128) {
+        const auto text = comment(tags, plain), other = comment(tags, {r128});
         const auto& from = text.empty() ? other : text;
         char* end = nullptr;
-        level = std::strtod(from.c_str(), &end);
+        const double value = std::strtod(from.c_str(), &end);
+        if (end == from.c_str() || !std::isfinite(value)) return static_cast<double>(NAN);
         // R128 values are 1/256 dB, and 5 dB below the level of ReplayGain.
-        if (text.empty()) level = level / 256 + 5;
-        return !from.empty() && end != from.c_str();
+        return text.empty() ? value / 256 + 5 : value;
     };
-    const bool album = mode == GainMode::Album;
-    double level = 0;
-    bool usesAlbum = album;
-    if (!value(album ? "replaygain_album_gain" : "replaygain_track_gain", album ? "R128_ALBUM_GAIN" : "R128_TRACK_GAIN", level)) {
-        usesAlbum = !album;
-        if (!value(album ? "replaygain_track_gain" : "replaygain_album_gain", album ? "R128_TRACK_GAIN" : "R128_ALBUM_GAIN", level)) return 1;
-    }
-    const double factor = std::pow(10, std::clamp(level, -51.0, 24.0) / 20);
-    const double peak = std::strtod(comment(tags, {usesAlbum ? "replaygain_album_peak" : "replaygain_track_peak"}).c_str(), nullptr);
-    return peak > 0 ? std::min(factor, std::max(1 / peak, std::min(1.0, factor))) : factor;
+    const auto peak = [&](const char* name) {
+        const double value = std::strtod(comment(tags, {name}).c_str(), nullptr);
+        return std::isfinite(value) && value > 0 ? value : 0;
+    };
+    // JRiver leaves out the first one when there is nothing to change, but not its own.
+    return {level({"replaygain_track_gain", "Volume Level (ReplayGain)"}, "R128_TRACK_GAIN"), peak("replaygain_track_peak"),
+            level({"replaygain_album_gain"}, "R128_ALBUM_GAIN"), peak("replaygain_album_peak")};
+}
+double gainFactor(const Tags& tags, GainMode mode, double albumGain) {
+    if (mode == GainMode::Off) return 1;
+    const auto has = gainTags(tags);
+    const auto factor = [](double level) { return std::pow(10, std::clamp(level, -51.0, 24.0) / 20); };
+    if (mode == GainMode::Album && std::isnan(has.album) && !std::isnan(albumGain)) return factor(albumGain);
+    const bool album = mode == GainMode::Album ? !std::isnan(has.album) : std::isnan(has.track);
+    const double level = album ? has.album : has.track, peak = album ? has.albumPeak : has.trackPeak;
+    if (std::isnan(level)) return 1;
+    return peak > 0 ? std::min(factor(level), std::max(1 / peak, std::min(1.0, factor(level)))) : factor(level);
 }
 
 bool readTags(const std::string& path, Tags& tags) {

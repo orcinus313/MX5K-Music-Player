@@ -1,5 +1,5 @@
 """Starts the image in a virtual machine and uses it by its keys. Tells nothing about the sound, the screen, the
-buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi>; see run.sh."""
+buttons or the sleep of the real device. usage: vm.py <boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi|level>; see run.sh."""
 import json
 import os
 from pathlib import Path
@@ -552,6 +552,7 @@ def dac():
     vm.until(lambda: told()[-1:] == [("46f4:0002", "0")] and "connected" in vm.log().split("USB DAC: gone")[1], "the DAC again", 20)
     vm.shell(END_PLAYER, 30)
     vm.ready()
+    vm.until(told, "the DAC of the new player", 15)  # The library may be ready first.
     assert told() == [("46f4:0002", "0")], told()
     kept = vm.shell("grep usbdac /settings/player/state")
     assert "usbdac 1234:5678 -37" in kept and "usbdac 46f4:0002 0" in kept, kept
@@ -596,7 +597,7 @@ def port():
 
 
 def wifi():
-    """A network of the machine itself, with a password. The real radio is another matter."""
+    """Two networks of the machine itself, with a password. The real radio is another matter."""
     vm = Machine("mx5k.wifi")
     vm.ready()
     ended = lambda: not re.search(r"^\d+( \d+)*$", vm.shell("pidof wpa_supplicant udhcpc"), re.M) and "UP" not in vm.shell("ip link show wlan0").split(">")[0]
@@ -605,6 +606,7 @@ def wifi():
     vm.key("f1"); vm.key("down", times=11); vm.key("ret")
     vm.until(lambda: "Wi-Fi: waits for a choice" in vm.log(), "the list", 60)
     time.sleep(2)
+    vm.key("up", times=2)  # The first of the two.
     vm.picture("list")
     # BBBBBBBB is wrong, AAAAAAAA is right.
     vm.key("ret"); time.sleep(1.5)
@@ -635,13 +637,47 @@ def wifi():
     vm.until(lambda: "Library: 1 songs" in vm.log(), "the library", 30)
     vm.picture("received")
     passed("a song arrives, and the library knows it; the clock was set")
+    waiting = lambda: vm.log().count("Transfer: waiting on port 8080")
+    choices = lambda: vm.log().count("Wi-Fi: waits for a choice")
+    here = lambda: re.findall(r"inet (10\.\d+)\.", vm.shell("ip addr show wlan0"))
+    before = choices()
+    vm.key("y")
+    vm.until(lambda: choices() == before + 1, "the list again", 30)
+    time.sleep(3)
+    vm.picture("another")
+    assert "Transfer: closed, 1 files saved" in vm.log(), vm.log()
+    vm.key("down"); vm.key("ret"); time.sleep(1.5)
+    vm.key("ret", times=8); vm.key("spc")
+    vm.until(lambda: waiting() == 2, "the songs over the other network", 60)
+    assert here() == ["10.8"], vm.shell("ip addr show wlan0")
+    kept = vm.shell("cat /settings/player/wifi")
+    assert kept.count("Netz 1".encode().hex()) == 1 and "last " + "Netz 2".encode().hex() in kept, kept
+    passed("from the page for the songs to another network")
+    time.sleep(3)
+    vm.picture("second")
+    vm.key("esc")
+    vm.until(ended, "the end of Wi-Fi", 20)
+    vm.key("ret")
+    vm.until(lambda: waiting() == 3, "the page again", 60)
+    assert here() == ["10.8"], vm.shell("ip addr show wlan0")
+    passed("opened again: the network that was used last")
+    time.sleep(1)
+    vm.key("y")
+    vm.until(lambda: choices() == before + 2, "the list again", 30)
+    time.sleep(3)
+    vm.key("up"); vm.key("ret")
+    vm.until(lambda: waiting() == 4, "back in the first one", 60)
+    assert here() == ["10.9"], vm.shell("ip addr show wlan0")
+    passed("back to a known network without its password")
+    time.sleep(1)
     vm.key("home")
     vm.key("esc")
     vm.until(ended, "the end of Wi-Fi", 20)
     assert "Transfer: closed, 1 files saved" in vm.log(), vm.log()
     passed("page closed: Wi-Fi is off")
+    clocks = vm.log().count("Clock: set")
     vm.key("down"); vm.key("ret")
-    vm.until(lambda: vm.log().count("Clock: set") == 2, "the clock by its own row", 60)
+    vm.until(lambda: vm.log().count("Clock: set") == clocks + 1, "the clock by its own row", 60)
     vm.until(ended, "the end of Wi-Fi", 20)
     time.sleep(1)
     vm.picture("clock")
@@ -653,4 +689,67 @@ def wifi():
     vm.off(lambda: vm.key("power", hold=2600))
 
 
-{"dac": dac, "port": port, "wifi": wifi, "boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip, "battery": battery}[PART]()
+def level():
+    """The volume of the chip for albums whose songs have values and the album has none."""
+    vm = Machine("mx5k.wait")
+    vm.ready()
+    vm.shell("cp -r /root/songs/D /root/songs/E /root/songs/F /card/Music/; sync; " + END_PLAYER, 60)
+    vm.ready()
+    vm.until(lambda: "Library: 8 songs" in vm.log(), "songs")
+    volume = lambda: int(re.search(r"VOLUME (\d+)", vm.shell("/root/helper volume"))[1])
+    begun = lambda: vm.log().count("Playback: begins")
+    def mode(downs, name):
+        vm.key("f1"); vm.key("up", times=15); vm.key("down"); vm.key("ret"); vm.key("up", times=4); vm.key("down", times=downs); vm.key("ret")
+        vm.until(lambda: f"gain {name}" in vm.shell("cat /settings/player/state"), name, 15)
+    def heard(album, songs):
+        """Half decibels above or below the volume that is set, which is -20 dB."""
+        vm.key("home"); vm.key("e")
+        vm.key("esc", times=3); vm.key("up", times=12); vm.key("down", times=2); vm.key("ret")
+        vm.key("up", times=4); vm.key("down", times=album); vm.key("ret"); vm.key("ret")
+        found = []
+        for number in range(songs):
+            if number:
+                vm.key("2")
+            time.sleep(3)
+            found.append(volume() - 215)
+        vm.key("spc")
+        time.sleep(1)
+        return found
+    def expect(album, wanted):
+        now = heard(album, len(wanted))
+        assert all(abs(a - b) <= 1 for a, b in zip(now, wanted)), (album, now, wanted, vm.log())
+        print(album, now)
+    mode(2, "album")
+    expect(0, [-20, -20, -20, -20])
+    passed("album without a value: all songs are changed as its loudest one")
+    expect(1, [6, 6])
+    passed("a quiet album is raised no further than its highest peak allows")
+    expect(2, [-14, -14])
+    passed("a song without the value that the others of its album have gets it")
+    vm.key("home"); vm.key("x"); vm.key("right")
+    time.sleep(6)
+    vm.picture("info")
+    vm.key("esc")
+    mode(1, "track")
+    expect(0, [-20, -12, -6, 0])
+    expect(1, [6, 12])
+    passed("by song: each with its own value")
+    # A library of an earlier version has no gains yet, and the dates must stay.
+    table = "/settings/player/library.tsv"
+    before = vm.shell(f"cut -f 1,17 {table} | cut -d ' ' -f 1 | sort > /root/before; head -3 {table}; ls -l {table}")
+    # The player reads it only when it starts.
+    vm.shell(f"sed -i 's/ [^ \\t]* [^ \\t]* [^ \\t]* [^ \\t]*$//' {table}; sync")
+    assert " nan" not in vm.shell(f"cat {table}"), vm.shell(f"cat {table}")
+    vm.shell(END_PLAYER, 30)
+    vm.ready()
+    vm.until(lambda: "Library: 8 songs" in vm.log(), "songs")
+    time.sleep(1)
+    assert "SAME" in vm.shell(f"cut -f 1,17 {table} | cut -d ' ' -f 1 | sort > /root/after; cmp /root/before /root/after && echo SA''ME"), before + vm.shell("cat /root/before /root/after")
+    mode(2, "album")
+    expect(0, [-20, -20, -20, -20])
+    passed("the library of an earlier version is filled up and keeps its dates")
+    print(vm.log())
+    vm.off(lambda: vm.key("power", hold=2600))
+
+
+{"level": level, "dac": dac, "port": port, "wifi": wifi, "boot": boot, "sound": sound, "gain": gain, "clear": clear, "bluetooth": bluetooth, "known": known, "nochip": nochip, "battery": battery}[PART]()

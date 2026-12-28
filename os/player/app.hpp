@@ -917,10 +917,20 @@ private:
     // Wi-Fi is on only while it is used: for songs, or to set the clock.
     void openWifi(bool forClock) {
         wifiForClock = forClock;
-        clockAsked = false;
+        clockAsked = changingWifi = false;
         screen.notice.clear();
         openNetworks();
         wifi.start();
+    }
+    // From the network that is used back to the list of all.
+    void changeWifi() {
+        transfer.stop();
+        wifiName = screen.wifi.name;
+        clockAsked = false;
+        changingWifi = true;
+        wifi.leave();
+        openNetworks();
+        screen.wifi.stage = WifiState::Stage::Searching;
     }
     void openNetworks() {
         closeOverlay();
@@ -935,6 +945,9 @@ private:
     void wifiChanged() {
         using Stage = WifiState::Stage;
         const auto& now = screen.wifi;
+        // It may tell of the old connection until it has read the order.
+        if (changingWifi && now.stage == Stage::Connected) { screen.wifi.stage = Stage::Searching; return; }
+        changingWifi = false;
         if (now.stage == Stage::Connected && !std::exchange(clockAsked, true)) wifi.setClock();  // Costs nothing, whatever it is on for.
         if (screen.overlay.kind != OverlayKind::Wifi) return;
         // The list changes under the cursor, which stays with its network.
@@ -961,6 +974,7 @@ private:
         const auto& now = screen.wifi;
         if (action == Action::Back && now.stage == Stage::Connecting) { wifi.leave(); return true; }
         if (action == Action::Back) { closeWifi(); return true; }
+        if (action == Action::Y && now.stage == Stage::Connected && now.clock == WifiState::Clock::Failed) { changeWifi(); return true; }
         if (now.stage != Stage::Choosing) return false;
         if (action == Action::Up || action == Action::Down) {
             screen.overlay.focus += action == Action::Down ? 1 : -1;
@@ -1027,9 +1041,14 @@ private:
     }
     bool transferInput(Action action) {
         if (action == Action::Transport) { send(Operation::Toggle); return true; }
+        if (action == Action::Y) {
+            if (screen.transfer.active) screen.overlay.warning = tr("受信中です。終わってから選んでください");
+            else changeWifi();
+            return true;
+        }
         if (action != Action::Back) return false;
-        if (screen.transfer.active && screen.overlay.warning.empty()) {
-            screen.overlay.warning = tr("受信中です。もう一度押すと中止して閉じます");
+        if (const auto words = tr("受信中です。もう一度押すと中止して閉じます"); screen.transfer.active && screen.overlay.warning != words) {
+            screen.overlay.warning = words;
             return true;
         }
         closeWifi();
@@ -1383,7 +1402,7 @@ private:
     std::string dacBefore;  // The USB DAC that played until now.
     Wifi wifi;
     unsigned wifiRevision = 0;
-    bool wifiForClock = false, clockAsked = false;
+    bool wifiForClock = false, clockAsked = false, changingWifi = false;
     std::string wifiName;  // Where the cursor is.
     Clock::time_point transferOpened{}, nextClock{};
     bool infoLoaded = false;  // The tags of the song in screen.info were read.

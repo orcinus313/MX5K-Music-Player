@@ -25,20 +25,26 @@ if grep -q mx5k.port /proc/cmdline; then
     /root/helper port > /root/port.txt 2>&1 &
 fi
 if grep -q mx5k.wifi /proc/cmdline; then
-    modprobe mac80211_hwsim radios=2
+    modprobe mac80211_hwsim radios=3
     date -u -s '2026-12-28 03:04:00'
     sleep 1
-    # The far end: a network with a password, addresses and the time. Its programs have names of their own.
+    # The far end: two networks with a password, addresses and the time. Its programs have names of their own.
     cp /usr/sbin/wpa_supplicant /root/farend
     printf 'country=JP\nnetwork={\nmode=2\nssid="Netz 1"\nkey_mgmt=WPA-PSK\nproto=RSN\npairwise=CCMP\nfrequency=2437\npsk="AAAAAAAA"\n}\n' > /root/ap.conf
     printf 'start 10.9.0.20\nend 10.9.0.29\ninterface wlan1\nlease_file /root/leases\npidfile /root/udhcpd.pid\noption subnet 255.255.255.0\noption router 10.9.0.254\noption dns 10.9.0.1\n' > /root/udhcpd.conf
     : > /root/leases
+    sed 's/Netz 1/Netz 2/; s/2437/2412/' /root/ap.conf > /root/ap2.conf
+    sed 's/10\.9\./10.8./; s/wlan1/wlan2/; s#/root/leases#/root/leases2#; s#udhcpd.pid#udhcpd2.pid#' /root/udhcpd.conf > /root/udhcpd2.conf
+    : > /root/leases2
     printf '127.0.0.1 localhost\n10.9.0.1 ntp.nict.jp pool.ntp.org\n' > /root/hosts
     mount --bind /root/hosts /etc/hosts
     ip link set lo up
     ip link set wlan1 up; ip addr add 10.9.0.1/24 dev wlan1
     /root/farend -i wlan1 -D nl80211 -c /root/ap.conf > /root/ap.txt 2>&1 &
     udhcpd -f /root/udhcpd.conf > /root/udhcpd.txt 2>&1 &
+    ip link set wlan2 up; ip addr add 10.8.0.1/24 dev wlan2
+    /root/farend -i wlan2 -D nl80211 -c /root/ap2.conf > /root/ap2.txt 2>&1 &
+    udhcpd -f /root/udhcpd2.conf > /root/udhcpd2.txt 2>&1 &
     ntpd -n -l > /root/ntpd.txt 2>&1 &
 fi
 if [ -e /root/tap.so ]; then

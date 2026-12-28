@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -64,7 +66,11 @@ std::vector<Track> readTable(const std::string& path, bool& there) {
             *number = static_cast<unsigned>(std::strtoul(c[at++].c_str(), nullptr, 10));
         t.changed = std::strtoll(c[at].c_str(), nullptr, 10);
         t.size = std::strtoll(c[at + 1].c_str(), nullptr, 10);
-        t.added = static_cast<std::time_t>(std::strtoll(c[at + 2].c_str(), nullptr, 10));
+        // The gains stand behind the date in the same cell, where earlier versions do not mind them.
+        char* rest = nullptr;
+        t.added = static_cast<std::time_t>(std::strtoll(c[at + 2].c_str(), &rest, 10));
+        if (!*rest) t.changed = -1;  // Written by such a version: the song is read again.
+        for (auto* value : {&t.gain.track, &t.gain.trackPeak, &t.gain.album, &t.gain.albumPeak}) *value = std::strtod(rest, &rest);
         // An earlier version kept some titles in the encoding of the file. Those songs are read again.
         for (const auto* text : {&t.title, &t.artist, &t.album, &t.albumArtist, &t.genre, &t.date})
             if (readable(*text) != *text) t.changed = -1;
@@ -78,9 +84,30 @@ bool writeTable(const std::string& path, const std::vector<Track>& tracks) {
         for (const auto* text : {&t.uri, &t.title, &t.artist, &t.album, &t.albumArtist, &t.genre, &t.releaseId, &t.trackId, &t.date})
             out += cell(*text) + '\t';
         for (const auto number : {t.disc, t.number, t.ms, t.rate, t.bits}) out += std::to_string(number) + '\t';
-        out += std::to_string(t.changed) + '\t' + std::to_string(t.size) + '\t' + std::to_string(t.added) + '\n';
+        out += std::to_string(t.changed) + '\t' + std::to_string(t.size) + '\t' + std::to_string(t.added);
+        for (const double value : {t.gain.track, t.gain.trackPeak, t.gain.album, t.gain.albumPeak}) {
+            char text[32];
+            std::snprintf(text, sizeof text, " %.6g", value);  // "nan" is read as such.
+            out += text;
+        }
+        out += '\n';
     }
     return replaceFile(path, out);
+}
+// The value of an album for those of its songs whose tags have none. It is that of the other songs, or else that of
+// the loudest song, so that all of them are changed by the same and the quiet ones stay quiet.
+void fillGain(std::vector<Track>& tracks, const std::vector<std::size_t>& album) {
+    if (std::all_of(album.begin(), album.end(), [&](auto i) { return tracks[i].album.empty(); })) return;  // Songs without an album.
+    double tagged = NAN, loudest = NAN, peak = 0;
+    for (const auto i : album) {
+        const auto& gain = tracks[i].gain;
+        tagged = std::fmin(tagged, gain.album);  // Of a number and no number this is the number.
+        loudest = std::fmin(loudest, gain.track);
+        peak = std::max({peak, gain.trackPeak, gain.albumPeak});
+    }
+    double level = std::isnan(tagged) ? loudest : tagged;
+    if (level > 0 && peak > 0) level = std::min(level, std::max(0.0, -20 * std::log10(peak)));
+    for (const auto i : album) if (std::isnan(tracks[i].gain.album)) tracks[i].albumGain = level;
 }
 }
 
@@ -133,6 +160,7 @@ void indexCatalog(Catalog& catalog) {
             return x.number != y.number ? x.number < y.number : fileNameBefore(x.uri, y.uri);
         });
         group.cover = catalog.tracks[group.tracks.front()].uri;
+        fillGain(catalog.tracks, group.tracks);
         for (auto track : group.tracks) trackAlbum[track] = catalog.groups[Albums].size();
         catalog.groups[Albums].push_back(std::move(group));
     }
@@ -290,6 +318,7 @@ void Library::scan(const std::string& music, const std::string& table, std::vect
             track.ms = tags.ms;
             track.rate = tags.rate;
             track.bits = tags.bits;
+            track.gain = gainTags(tags);
             track.changed = info.st_mtime;
             track.size = info.st_size;
             // At the very first look the dates of the files are all there is to go by.

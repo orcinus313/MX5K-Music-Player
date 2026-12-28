@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -246,6 +247,7 @@ private:
         const auto at = tracks_.find(uri);
         return at == tracks_.end() ? nullptr : &catalog_->tracks[at->second];
     }
+    double albumGain(const std::string& uri) const { const auto* track = known(uri); return track ? track->albumGain : NAN; }
     Song song(const std::string& uri, int id) const {
         if (const auto* track = known(uri)) return {id, track->title, track->artist, track->album, uri};
         return {id, uri.substr(uri.find_last_of('/') + 1), "", "", uri};
@@ -290,7 +292,7 @@ private:
         nextToken_ = nextId_ = 0;
         tokens_[++token_] = id;
         engine_.gain(mode());
-        engine_.play(token_, path(item->uri), ms);
+        engine_.play(token_, path(item->uri), ms, albumGain(item->uri));
         if (tagged_ != id) heard_.tags = {};
         heard_.ms = ms;
         heard_.finished = false;
@@ -370,7 +372,7 @@ private:
                        repeat_ && !shuffle_ && !order_.empty() ? order_.front() : 0;
         const auto* item = id ? find(id) : nullptr;
         if (!item) {
-            if (nextToken_) engine_.follow(0, {});
+            if (nextToken_) engine_.follow(0, {}, NAN);
             nextToken_ = nextId_ = 0;
             return;
         }
@@ -380,7 +382,7 @@ private:
         nextToken_ = ++token_;
         nextId_ = id;
         tokens_[nextToken_] = id;
-        engine_.follow(nextToken_, path(item->uri));
+        engine_.follow(nextToken_, path(item->uri), albumGain(item->uri));
     }
     void add(const std::vector<std::string>& uris, std::size_t at) {
         if (queue_.size() + uris.size() > longestQueue) { message_ = "キューがいっぱいです"; return; }

@@ -34,10 +34,11 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    // Tokens are chosen by the caller, never 0, and different for each start.
-    void play(int token, const std::string& path, unsigned ms);
+    // Tokens are chosen by the caller, never 0, and different for each start. The gain is that of the album, for a
+    // song whose tags do not have it.
+    void play(int token, const std::string& path, unsigned ms, double albumGain);
     // What follows the current song. Token 0 for nothing.
-    void follow(int token, const std::string& path);
+    void follow(int token, const std::string& path, double albumGain);
     void pause(bool paused);
     void stop();
     // Nothing is heard for a moment. The song waits meanwhile.
@@ -51,7 +52,7 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    struct Item { int token = 0; std::string path; unsigned ms = 0; };
+    struct Item { int token = 0; std::string path; unsigned ms = 0; double albumGain = NAN; };
     struct Mark { std::uint64_t at; Item item; Tags tags; double gain; int rate; bool exact; };
     void read();   // The thread that reads the files.
     void write();  // The thread that feeds the chip.

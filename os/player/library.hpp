@@ -1,5 +1,7 @@
 #pragma once
 
+#include "source.hpp"
+
 #include <atomic>
 #include <condition_variable>
 #include <ctime>
@@ -18,6 +20,8 @@ struct Track {
     unsigned ms = 0, rate = 0, bits = 0;  // No bits where the number is not fixed.
     long long changed = 0, size = 0;  // Of the file, to notice a new one in its place.
     std::time_t added = 0;
+    GainTags gain;
+    double albumGain = NAN;  // For a song without a value of its album in its tags. The peaks are thought of already.
 };
 struct Group {
     std::string title, detail, cover;

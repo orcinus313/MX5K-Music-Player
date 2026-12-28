@@ -1,10 +1,10 @@
 #!/bin/bash
 # Tests an image without a device. Each part has a machine and a card of its own, so they run at once.
-# usage: run.sh <work-directory> <image> <new-output-directory> [boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi ...]
+# usage: run.sh <work-directory> <image> <new-output-directory> [boot|sound|gain|clear|bluetooth|known|nochip|battery|dac|port|wifi|level ...]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(realpath "$1"); image=$(realpath "$2"); mkdir "$3"; out=$(realpath "$3"); shift 3
-[ $# -gt 0 ] || set -- boot sound gain clear bluetooth known nochip battery dac port wifi
+[ $# -gt 0 ] || set -- boot sound gain clear bluetooth known nochip battery dac port wifi level
 base=/home/orcinus/GKD-Music-Player-build
 host=$(cat "$base/locks/container.id")
 me=$(id -u):$(id -g)

@@ -59,9 +59,11 @@ private:
     void load();
     void save();
     bool wanted() { std::lock_guard<std::mutex> lock(mutex_); return on_ && !ending_; }
+    bool undisturbed() { std::lock_guard<std::mutex> lock(mutex_); return on_ && !ending_ && orders_.empty(); }
 
     const std::string file_;
     std::map<std::string, std::string> known_;  // The key by the name; "open" without one. Used by the thread only.
+    std::string last_;  // The one that was used last. It is taken again before any other.
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Order> orders_;

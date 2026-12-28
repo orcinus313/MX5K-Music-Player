@@ -23,10 +23,10 @@ Engine::~Engine() {
     writer_.join();
 }
 
-void Engine::play(int token, const std::string& path, unsigned ms) {
+void Engine::play(int token, const std::string& path, unsigned ms, double albumGain) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        wanted_ = {token, path, ms};
+        wanted_ = {token, path, ms, albumGain};
         next_ = {};
         failed_ = 0;
         playRequest_ = true;
@@ -37,7 +37,7 @@ void Engine::play(int token, const std::string& path, unsigned ms) {
     readerWake_.notify_one();
     writerWake_.notify_one();
 }
-void Engine::follow(int token, const std::string& path) {
+void Engine::follow(int token, const std::string& path, double albumGain) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!playRequest_ && marks_.size() > 1 && marks_.back().at > read_) {
@@ -51,7 +51,7 @@ void Engine::follow(int token, const std::string& path) {
         } else if (opening_ && opening_ == token) {
             return;
         }
-        next_ = {token, path, 0};
+        next_ = {token, path, 0, albumGain};
     }
     readerWake_.notify_one();
 }
@@ -105,7 +105,7 @@ void Engine::gain(GainMode mode) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (mode == mode_) return;
     mode_ = mode;
-    for (auto& mark : marks_) mark.gain = 20 * std::log10(gainFactor(mark.tags, mode));
+    for (auto& mark : marks_) mark.gain = 20 * std::log10(gainFactor(mark.tags, mode, mark.item.albumGain));
 }
 Engine::State Engine::state() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -179,7 +179,7 @@ bool Engine::begin(std::unique_lock<std::mutex>& lock, const Item& item) {
     }
     source_ = std::move(fresh);
     ended_ = false;
-    marks_.push_back({write_, item, source_->tags(), 20 * std::log10(gainFactor(source_->tags(), mode_)), source_->rate(), source_->exact()});
+    marks_.push_back({write_, item, source_->tags(), 20 * std::log10(gainFactor(source_->tags(), mode_, item.albumGain)), source_->rate(), source_->exact()});
     return true;
 }
 void Engine::read() {

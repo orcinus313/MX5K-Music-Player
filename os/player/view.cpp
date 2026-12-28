@@ -650,13 +650,14 @@ void View::wifi(const Screen& s) {
         }
         if (count) hint = confirmButton(s) + tr(" つなぐ   ") + (f.networks[std::clamp(s.overlay.focus, 0, count - 1)].known ? named(s, tr("Y 登録を消す   ")) : "") + hint;
     }
+    if (f.stage == Stage::Connected && f.clock == WifiState::Clock::Failed) hint = named(s, tr("Y ほかのWi-Fiを選ぶ   ")) + hint;
     text(hint, x, hintY, w, Tiny, muted);
 }
 // Where to go with the browser, the number to enter there, and what is arriving.
 void View::transfer(const Screen& s) {
     const auto& t = s.transfer;
     const int x = 20, w = width_ - 40;
-    const std::string hint = backButton(s) + tr(" 転送を終える");
+    const std::string hint = (t.active ? "" : named(s, tr("Y ほかのWi-Fiを選ぶ   "))) + backButton(s) + tr(" 転送を終える");
     head(s, tr("Wi-Fiで曲を転送"));
     if (!t.error.empty() || t.blocked) {
         text(tr(t.blocked ? "番号の間違いが続いたため止めました" : t.error), x, 90, w, Label, accent, 2);
@@ -664,16 +665,19 @@ void View::transfer(const Screen& s) {
         text(hint, x, height_ - 38, w, Tiny, muted);
         return;
     }
-    text(tr("1. 同じWi-FiのPCやスマホのブラウザーで、次のアドレスを開く"), x, 54, w, Tiny, muted);
-    if (t.addresses.empty()) text(tr("Wi-Fiにつながっていません"), x, 84, w, Label, accent);
-    else text(t.addresses[0], x, 78, w, Title, accent);
-    if (t.addresses.size() > 1) text(tr("または ") + t.addresses[1], x, 120, w, Tiny, muted);
-    text(tr("2. この番号を入れて、送る曲を選ぶ"), x, 152, w, Tiny, muted);
+    text(tr("1. 同じWi-FiのPCやスマホのブラウザーで、次のアドレスを開く"), x, 88, w, Tiny, muted);
+    if (t.addresses.empty()) text(tr("Wi-Fiにつながっていません"), x, 118, w, Label, accent);
+    else {
+        text(tr("接続中のWi-Fi  ") + s.wifi.name, x, 52, w, Label, textColor);
+        text(t.addresses[0], x, 112, w, Title, accent);
+    }
+    if (t.addresses.size() > 1) text(tr("または ") + t.addresses[1], x, 154, w, Tiny, muted);
+    text(tr("2. この番号を入れて、送る曲を選ぶ"), x, 186, w, Tiny, muted);
     std::string pin;
     for (char digit : t.pin) pin += std::string(pin.empty() ? "" : " ") + digit;
-    text(pin, x, 176, w, Title, textColor);
+    text(pin, x, 210, w, Title, textColor);
 
-    const SDL_Rect area{x, 234, w, 112};
+    const SDL_Rect area{x, 268, w, 112};
     box(area, panel);
     const int inset = 12, ix = x + inset, iw = w - 2 * inset;
     std::string state = t.active ? tr("受信中 ") + std::to_string(t.index) + " / " + std::to_string(t.total) + "   " + std::to_string(t.percent) + "%" :
@@ -687,7 +691,7 @@ void View::transfer(const Screen& s) {
     }
     if (t.saved) text(tr("保存したファイル  ") + std::to_string(t.saved), ix, area.y + 82, iw, Tiny, accent);
     text(s.overlay.warning.empty() ? tr("閉じると転送は止まります。信頼できるWi-Fiで使ってください") : s.overlay.warning,
-         x, 356, w, Tiny, s.overlay.warning.empty() ? muted : accent, 2);
+         x, 390, w, Tiny, s.overlay.warning.empty() ? muted : accent, 2);
     text(hint, x, height_ - 38, w, Tiny, muted);
 }
 // The device as a loudspeaker of a phone.

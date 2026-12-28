@@ -52,4 +52,16 @@ kinds = {"1.flac": FLAC16, "2.mp3": ("-c:a", "libmp3lame", "-id3v2_version", "3"
          "8.m4a": ("-c:a", "alac")}
 for number, (name, codec) in enumerate(kinds.items(), 1):
     song(name, 48000, 16, 4, *codec, album="B", track=number, level=0.05 * number, tags=("genre=雑音",))
+# Albums as JRiver leaves them: values for the songs and none for the album.
+def tagged(album, number, gain, peak, *more):
+    tags = ([f"replaygain_track_gain={gain} dB"] if gain else []) + ([f"replaygain_track_peak={peak}"] if peak else [])
+    song(f"{number:02}.flac", 48000, 16, 12, *FLAC16, album=album, track=number, tags=(*tags, *more))
+tagged("D", 1, "-10.00", "1.000000")
+tagged("D", 2, "-6.00", "0.900000")
+tagged("D", 3, None, "0.500000", "Volume Level (ReplayGain)=-3")
+tagged("D", 4, None, None)
+tagged("E", 1, "6.00", "0.700000")
+tagged("E", 2, "9.00", "0.500000")
+tagged("F", 1, "-9.00", "1.000000", "replaygain_album_gain=-7.00 dB", "replaygain_album_peak=1.000000")
+tagged("F", 2, "-5.00", "1.000000")
 print("songs made")

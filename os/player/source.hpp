@@ -1,5 +1,6 @@
 #pragma once
 // One music file, read with FFmpeg: its tags, its cover and its sound.
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -16,8 +17,12 @@ struct Tags {
 };
 
 enum class GainMode { Off, Track, Album };
-// What the ReplayGain tags ask for, as a factor that never clips a song whose peak is known.
-double gainFactor(const Tags& tags, GainMode mode);
+// The decibels that the tags have, or no number where they have none. The peak is 0 when it is not known.
+struct GainTags { double track = NAN, trackPeak = 0, album = NAN, albumPeak = 0; };
+GainTags gainTags(const Tags& tags);
+// What the ReplayGain tags ask for, as a factor that never clips a song whose peak is known. The album may have a
+// value that its songs do not have in their tags.
+double gainFactor(const Tags& tags, GainMode mode, double albumGain = NAN);
 
 bool isMusicFile(const std::string& name);
 bool readTags(const std::string& path, Tags& tags);

@@ -223,13 +223,17 @@ void Wifi::tell(const WifiState& state) {
 }
 void Wifi::load() {
     known_.clear();
+    last_.clear();
     std::ifstream file(file_);
-    for (std::string name, key; file >> name >> key;) known_[unhex(name)] = key;
+    for (std::string name, key; file >> name >> key;)
+        if (name == "last") last_ = unhex(key);  // No name in hexadecimal digits.
+        else known_[unhex(name)] = key;
 }
 // Nobody else may read it.
 void Wifi::save() {
     std::string text;
     for (const auto& [name, key] : known_) text += hex(name) + " " + key + "\n";
+    if (known_.count(last_)) text += "last " + hex(last_) + "\n";
     const std::string fresh = file_ + ".new";
     unlink(fresh.c_str());
     const int fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -310,6 +314,7 @@ void Wifi::work(Link& link) {
                 byItself = false;
                 link.ask("REMOVE_NETWORK all");
                 state.stage = Stage::Choosing;
+                state.clock = WifiState::Clock::Idle;
                 state.error.clear();
                 break;
             case Order::What::Clock: wantsClock = true; break;
@@ -325,16 +330,21 @@ void Wifi::work(Link& link) {
             }
             if (auto list = link.found(); !list.empty()) state.networks = std::move(list);
             mark();
-            // One that is known, the nearest of them. Otherwise the user chooses after some seconds.
-            const auto here = std::find_if(state.networks.begin(), state.networks.end(), [](const auto& one) { return one.known && one.usable; });
-            if (byItself && here != state.networks.end()) { byItself = false; begin(here->name, known_[here->name]); }
+            // The one that was used last. After some seconds without it the nearest that is known, or else the user chooses.
+            const auto last = std::find_if(state.networks.begin(), state.networks.end(), [&](const auto& one) { return one.known && one.usable && one.name == last_; });
+            const auto here = last != state.networks.end() ? last :
+                std::find_if(state.networks.begin(), state.networks.end(), [](const auto& one) { return one.known && one.usable; });
+            const bool settled = last != state.networks.end() || !known_.count(last_) || now - begun > 4s;
+            if (byItself && settled && here != state.networks.end()) { byItself = false; begin(here->name, known_[here->name]); }
             else if (state.stage == Stage::Searching && now - begun > (state.networks.empty() ? 12s : 4s)) { byItself = false; state.stage = Stage::Choosing; }
         } else if (state.stage == Stage::Connecting) {
             const bool refused = key != "open" && link.refused();
             if (link.connected()) {
                 if (runScript(program, "address", [this] { return wanted(); })) {
                     state.stage = Stage::Connected;
-                    if (known_.insert_or_assign(state.name, key).second || !key.empty()) save();
+                    known_[state.name] = key;
+                    last_ = state.name;
+                    save();
                 } else {
                     state.error = "Wi-Fiからアドレスをもらえませんでした";
                 }
@@ -348,9 +358,12 @@ void Wifi::work(Link& link) {
             wantsClock = false;
             state.clock = WifiState::Clock::Asking;
             tell(state);
-            const bool good = runScript(program, "clock", [this] { return wanted(); });
-            state.clock = good ? WifiState::Clock::Set : WifiState::Clock::Failed;
-            std::printf("Clock: %s\n", good ? "set" : "no answer from the servers");
+            const bool good = runScript(program, "clock", [this] { return undisturbed(); });
+            if (!good && !undisturbed()) state.clock = WifiState::Clock::Idle;  // Another network is wanted.
+            else {
+                state.clock = good ? WifiState::Clock::Set : WifiState::Clock::Failed;
+                std::printf("Clock: %s\n", good ? "set" : "no answer from the servers");
+            }
         }
         tell(state);
     }

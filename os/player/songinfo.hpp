@@ -159,10 +159,15 @@ inline void fill(SongInfo& info, const std::string& path, const Track* track, co
     };
     std::string bitrate = "—";
     if (there && ms >= 100) bitrate = std::to_string(static_cast<long>(soundBytes(path, size) * 8.0 / ms + 0.5)) + either(" kbps (平均)", " kbps (average)");
-    const auto song = gain(comment(details, {"replaygain_track_gain"}), comment(details, {"R128_TRACK_GAIN"}));
+    const auto song = gain(comment(details, {"replaygain_track_gain", "Volume Level (ReplayGain)"}), comment(details, {"R128_TRACK_GAIN"}));
     const auto album = gain(comment(details, {"replaygain_album_gain"}), comment(details, {"R128_ALBUM_GAIN"}));
     std::string level = song.empty() ? "" : either("曲 ", "Song ") + song;
     if (!album.empty()) level += (level.empty() ? "" : " / ") + either("アルバム ", "Album ") + album;
+    else if (loaded && track && !std::isnan(track->albumGain)) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%+.2f dB", track->albumGain);
+        level += (level.empty() ? "" : " / ") + either("アルバム ", "Album ") + text + either("（補った値）", " (filled in)");
+    }
     if (level.empty()) level = loaded ? either("なし", "None") : "…";
     std::string year = track ? track->date : "";
     if (year.size() > 4 && std::all_of(year.begin(), year.begin() + 4, [](char c) { return c >= '0' && c <= '9'; })) year.resize(4);
