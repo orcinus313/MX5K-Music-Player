@@ -120,6 +120,11 @@ private:
     // would otherwise be interrupted again and again.
     int chipRepairs_ = 3;
     const bool mended_ = chips_.mended();
+    // The same for a chip that does not come to rest, for it plays faster than it tells.
+    int endlessRepairs_ = 2;
+    bool endless_ = false;
+    Pcm chip_;  // That one.
+    const ChipRate chipRate_;
     std::chrono::steady_clock::time_point sleptAt_{};
     std::atomic<int> block_{smallBlock};
     std::thread thread_;

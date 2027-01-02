@@ -1046,6 +1046,74 @@ def once():
     quit_player(process)
 
 
+def fixed():
+    """MustardOS 2612: PipeWire holds the chip at 44100 Hz, where it runs empty without an end. It is moved to 48000."""
+    tone("一/a.flac", 440, seconds=200)
+    (ROOT / "usr/lib").mkdir(parents=True)
+    (ROOT / "usr/lib/libpipewire-0.3.so.0").symlink_to("libpipewire-0.3.so.0.1612.0")
+    chip = ROOT / "proc/asound/card0/pcm0p/sub0"
+    chip.mkdir(parents=True)
+    rate = WORK / "rate"
+    rate.write_text("44100")
+    start = [100]
+
+    def begin():
+        start[0] += 1
+        (chip / "hw_params").write_text(f"format: S16_LE\nrate: {rate.read_text().strip()} (1/1)\nperiod_size: 256\nbuffer_size: 2048\n")
+        (chip / "new").write_text(f"state: RUNNING\ntrigger_time: {start[0]}.5\ntstamp      : 900.0\ndelay       : 512\nhw_ptr      : 1000\n")
+        (chip / "new").rename(chip / "status")
+    begin()
+    tools, asked = WORK / "tools", WORK / "asked"
+    tools.mkdir()
+    (tools / "wpctl").write_text("#!/bin/sh\n[ $1 = inspect ] && echo 'id 42, type PipeWire:Interface:Node' || echo 'Volume: 0.45'\n")
+    (tools / "pw-cli").write_text(f'#!/bin/sh\necho "$@" >> {asked}\n[ $1 = set-param ] && echo 48000 > {rate} || echo closed > {chip}/status\n')
+    for name in ("wpctl", "pw-cli"):
+        (tools / name).chmod(0o755)
+    os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
+    opens = lambda: re.findall(r"^Sound: \w+, (\d+) Hz", log(), re.M)
+    again = lambda: log().count("runs empty again and again")
+
+    def server():
+        """Starts the chip when the output is opened, and again and again while it is at 44100 Hz and is to fail."""
+        while True:
+            if "closed" in (chip / "status").read_text():
+                if log().rfind("Sound: pulseaudio") > log().rfind("the chip was "):
+                    begin()
+            elif failing[0]:
+                begin()
+            time.sleep(0.2)
+    failing = [False]
+    threading.Thread(target=server, daemon=True).start()
+    process = launch()
+    play_all_songs_row(0)
+    sounds(440)
+    time.sleep(3)
+    begin()
+    time.sleep(6)
+    assert opens() == ["48000"] and again() == 0 and not asked.exists(), log()[-900:]
+    passed("a chip at 44100 Hz that is right, or ran empty once, is left alone")
+
+    failing[0] = True
+    wait_for(lambda: again() == 1, "noticed", 8)
+    failing[0] = False
+    wait_for(lambda: len(opens()) == 2, "opened again", 6)
+    sounds(440, "at 48000 Hz")
+    assert "Sound: the chip was moved to 48000 Hz" in log() and ", began again " in log(), log()[-900:]
+    assert asked.read_text() == 'set-param 42 Props { params = [ "audio.rate" 48000 ] }\nsend-command 42 Suspend {}\n', asked.read_text()
+    assert "rate: 48000" in (chip / "hw_params").read_text() and state()["word"] == "play"
+    passed("a chip that runs empty without an end is moved to 48000 Hz")
+
+    failing[0] = True
+    wait_for(lambda: again() == 2 and len(opens()) == 3, "once more", 10)
+    assert "the chip was left at 48000 Hz" in log() and len(asked.read_text().splitlines()) == 2, log()[-900:]
+    time.sleep(6)
+    assert again() == 2 and len(opens()) == 3, "not for ever"
+    failing[0] = False
+    sounds(440, "still")
+    quit_player(process)
+    passed("the output is not opened again for ever")
+
+
 def mended():
     """A sound server that sets itself right after its chip ran empty: more sound waits, once and for good."""
     tone("一/a.flac", 440, seconds=200)
@@ -1642,7 +1710,8 @@ def held():
     os.kill(player, signal.SIGCONT)
     wait_for(lambda: light() == "0", "lit afterwards", 2)
     time.sleep(1)
-    assert log().rfind("LIT") > log().rfind("DARK") and light() == "0" and state()["word"] == "play"
+    # The player writes the light again and again after that, and it is empty for an instant each time.
+    wait_for(lambda: log().rfind("LIT") > log().rfind("DARK") and light() == "0" and state()["word"] == "play", "still lit", 1)
     press("start")
     until(word="pause")
     press("start")

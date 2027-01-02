@@ -9,16 +9,16 @@ Hi! I would like to submit **MX5K Player**, a music player for your own files, m
 - Browse by album, artist, genre or folder; search, playlists, favorites
 - No gaps between songs; the music goes on with the screen off
 - FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF, APE
-- Receives songs over Wi-Fi from a browser
+- Songs: copy them to the SD card. Optional, on devices with Wi-Fi: send them from the browser of your PC or phone (file transfer, no streaming)
 - English and Japanese
 
-It is ready to run. Put your own songs into the `music` folder beside `ports`, or choose another folder in Settings.
+Ready to run. Put your songs into the `music` folder beside `ports`, or choose another folder in Settings.
 
 Source (MIT): https://github.com/orcinus313/MX5K-Music-Player (folder `mx5kplayer`)
 
 **About AI:** the code and the launch script were written with an AI assistant (Claude Code). I decided what it does and tested it on my devices.
 
-**Tested so far** (with one build or another of this version; the sound after sleep was checked again on the Brick with the latest ones)
+**Tested so far** (not every device with the latest build)
 
 - TrimUI Brick: muOS (MustardOS) and Knulli, 1024x768
 - MANGMI AIR X: ROCKNIX (Adreno), 1920x1080

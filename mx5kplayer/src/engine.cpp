@@ -259,6 +259,7 @@ void Engine::openAnew(std::unique_lock<std::mutex>& lock, bool stop, bool otherR
         awaitStop();
     }
     closeDevice();
+    if (std::exchange(endless_, false)) journal_.note("Sound: the chip was " + chipRate_.raise(chip_));
     lock.lock();
 }
 // A sound server only forgets its correction when it stops the chip, which it does a moment after nobody
@@ -339,10 +340,21 @@ void Engine::checkChips(std::unique_lock<std::mutex>& lock) {
     // the last repair is kept for when that is over.
     const bool restarted = chips_.restarted(mended_ || chipRepairs_ > 1 ? 200ms : 4000ms);
     // Two blocks are in the chip at times, and there has to be some room left, or it runs too fast unseen.
+    const bool endless = mended_ && chips_.endless();
+    if (endless) chip_ = chips_.one();
     const bool fits = restarted && chips_.room() >= 3 * largeBlock;
     lock.lock();
     // Not before the last repair, which waits for seconds.
     doubtful_ = !mended_ && chipRepairs_ > 1 && (restarted || chips_.restless());
+    // It plays faster than it tells, and nothing ends that but another rate.
+    if (endless) {
+        chips_.forget();
+        if (endlessRepairs_ <= 0) return;
+        --endlessRepairs_;
+        endless_ = wrongChip_ = true;
+        journal_.note("Sound: the chip runs empty again and again, so the output is opened again", true);
+        return;
+    }
     if (!restarted) return;
     if (!mended_ && chipRepairs_ > 0) {
         --chipRepairs_;
@@ -430,6 +442,7 @@ void Engine::run() {
             } else if (asleep || still > 0.7) {
                 repairs_ = 4;
                 chipRepairs_ = 5;
+                endlessRepairs_ = 2;
                 sleptAt_ = std::chrono::steady_clock::now();
                 told_ = 0;
                 wrongClock_ = true;
@@ -482,6 +495,7 @@ void Engine::run() {
             const bool opened = openDevice();
             lock.lock();
             noOutput_ = !opened;
+            alive = std::chrono::steady_clock::now();  // It may take seconds to open.
             if (!opened) {
                 // Another program may have the output for a moment.
                 wake_.wait_for(lock, 1s, [&] { return stopping_ || stopRequest_ || wanted_.token != item.token; });

@@ -3,8 +3,11 @@
 // start in /proc/asound. PipeWire up to 1.2 goes on with a wrong correction of its speed after that,
 // which crackles although the chip and the player run at the right speed; 1.4.6 begins a new one by
 // itself. It only reads.
+#include "clock.hpp"
+
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -43,6 +46,18 @@ public:
         }
         return least;
     }
+    // The chip that runs, with its rate. Nothing without one, or with more.
+    Pcm one() const {
+        const auto all = running();
+        Pcm chip;
+        if (all.size() != 1) return chip;
+        const auto& status = all.begin()->first;
+        if (std::sscanf(status.c_str() + root_.size(), "/proc/asound/card%d/pcm%dp/", &chip.card, &chip.device) != 2) return {};
+        std::ifstream file(status.substr(0, status.rfind('/')) + "/hw_params");
+        for (std::string row; std::getline(file, row);)
+            if (row.rfind("rate:", 0) == 0) chip.rate = std::atoi(row.c_str() + 5);
+        return chip;
+    }
     // Whether a chip was found since the output was opened. Some kernels are built without telling of them.
     bool seen() const { return !begun_.empty(); }
     // There are sound cards, but the kernel was built without telling what their chips do.
@@ -61,6 +76,7 @@ public:
     void forget() {
         begun_.clear();
         changed_ = {};
+        changes_ = 0;
         looks_ = 0;
     }
     // The chips that run, each with the time of its start.
@@ -85,15 +101,19 @@ public:
             const auto time = begun(file);
             if (!time || *time == before) continue;
             before = *time;
+            if (changes_++ == 0) restlessFrom_ = now;
             changed_ = now;
         }
         if (changed_ == Clock::time_point{} || now - changed_ < steady) return false;
         changed_ = {};
+        changes_ = 0;
         return true;
     }
 
     // One was started anew, and it is not known yet whether it runs steadily.
     bool restless() const { return changed_ != Clock::time_point{}; }
+    // It was started anew again and again for seconds, and does not come to rest.
+    bool endless() const { return changes_ >= 5 && Clock::now() - restlessFrom_ > std::chrono::milliseconds(1500); }
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -110,6 +130,6 @@ private:
 
     const std::string root_;
     std::map<std::string, std::string> begun_;
-    int looks_ = 0;
-    Clock::time_point changed_{};
+    int looks_ = 0, changes_ = 0;
+    Clock::time_point changed_{}, restlessFrom_{};
 };

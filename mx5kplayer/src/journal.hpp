@@ -97,6 +97,7 @@ private:
                 if (const auto range = waits_.find(name); range != waits_.end()) {
                     told += ", waited " + std::to_string(range->second.first) + " to " + std::to_string(range->second.second);
                     waits_.erase(range);
+                    if (const int times = std::exchange(starts_[name].second, 0)) told += ", began again " + std::to_string(times) + " times";
                 }
                 told += "\n";
             }
@@ -114,6 +115,10 @@ private:
             const auto name = "card" + std::to_string(card) + "/pcm0p";
             const auto status = root_ + "/proc/asound/" + name + "/sub0/status";
             if (field(status, "state") != "RUNNING") continue;
+            auto& [begun, times] = starts_[name];
+            const auto start = field(status, "trigger_time");
+            if (!begun.empty() && begun != start) ++times;
+            begun = start;
             const long long now = std::atoll(field(status, "delay").c_str());
             const auto [range, fresh] = waits_.try_emplace(name, now, now);
             range->second = {std::min(range->second.first, now), std::max(range->second.second, now)};
@@ -166,6 +171,7 @@ private:
     bool fresh_ = false, stop_ = false;
     std::map<std::string, Place> places_;  // Used by the thread only, as is governor_.
     std::map<std::string, std::pair<long long, long long>> waits_;
+    std::map<std::string, std::pair<std::string, int>> starts_;
     std::string governor_;
     std::thread thread_;
 };
