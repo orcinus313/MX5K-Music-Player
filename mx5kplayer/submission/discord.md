@@ -36,5 +36,5 @@ What to look at:
 
 If something is wrong, please send `ports/mx5kplayer/log.txt` before you start the player again, and the name of your device and system.
 
-Download: https://github.com/orcinus313/MX5K-Music-Player/releases/download/mx5kplayer-test1/mx5kplayer.zip
+Download: https://github.com/orcinus313/MX5K-Music-Player/releases/download/mx5kplayer-test2/mx5kplayer.zip
 Put the ZIP into the `autoinstall` folder of PortMaster without unpacking it, then start PortMaster.

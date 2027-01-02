@@ -21,6 +21,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Exceptions: files that state their own license keep it, and patches to other
-projects are under the license of the project they change:
-portmaster/patches/mpd/ (Music Player Daemon) under GPL-2.0-or-later, and
+projects are under the license of the project they change, for example
 br2-external/package/gkd-rsgain/*.patch (rsgain) under BSD-2-Clause.
