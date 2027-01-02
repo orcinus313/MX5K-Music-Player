@@ -8,6 +8,8 @@ MX5K Music Player (FLAK ATTACK) は携帯ゲーム機で使う、ローカルの
 
 どの機種・OSでも同じように動くことを目指し、音はOS標準の出力（SDL2）だけを使います。PortMasterへの申請を準備しています。
 
+iBasso DX150用の版は、別のリポジトリ [MX5K-DX150](https://github.com/orcinus313/MX5K-DX150) にあります。
+
 ## できること
 
 - アルバム、アーティスト、ジャンル、フォルダ、全曲、お気に入りからの選曲

@@ -8,6 +8,8 @@ MX5K Music Player (FLAK ATTACK) is a local music player for handheld game consol
 
 It is made to work the same way on any device and system, and plays only through the standard output of the system (SDL2). Its submission to PortMaster is being prepared.
 
+The edition for the iBasso DX150 is in a repository of its own, [MX5K-DX150](https://github.com/orcinus313/MX5K-DX150).
+
 ## Features
 
 - Browse by album, artist, genre, folder, all songs and favorites
