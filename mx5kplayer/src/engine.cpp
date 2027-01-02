@@ -259,7 +259,7 @@ void Engine::openAnew(std::unique_lock<std::mutex>& lock, bool stop, bool otherR
         awaitStop();
     }
     closeDevice();
-    if (std::exchange(endless_, false)) journal_.note("Sound: the chip was " + chipRate_.raise(chip_));
+    if (const auto chip = std::exchange(fast_, {})) journal_.note("Sound: the chip was " + chipRate_.raise(*chip), true);
     lock.lock();
 }
 // A sound server only forgets its correction when it stops the chip, which it does a moment after nobody
@@ -323,6 +323,20 @@ void Engine::checkSpeed() {
         wrongClock_ = true;
     }
 }
+// True while the clock of the system is off, by which the chip seems to be too fast.
+bool Engine::checkClock(std::unique_lock<std::mutex>& lock) {
+    if (!clock_.off() || !device_) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (clockRepairs_ > 0 && now - clockAskedAt_ > 1s) {
+        --clockRepairs_;
+        clockAskedAt_ = now;
+        lock.unlock();
+        const auto told = clock_.step();
+        lock.lock();
+        journal_.note(told, true);
+    }
+    return true;
+}
 // A chip that ran empty may crackle from then on without any difference in speed. On MustardOS it does
 // so some twenty seconds after a sleep, when the network comes back. A newer sound server sets itself
 // right, and opening the output again would only make the gap longer. There, a chip that runs empty while
@@ -332,7 +346,7 @@ bool Engine::justWoken() const {
 }
 void Engine::checkChips(std::unique_lock<std::mutex>& lock) {
     const auto now = std::chrono::steady_clock::now();
-    if (!device_ || now - openedAt_ < 500ms || now - chipsAt_ < (justWoken() ? 50ms : 250ms)) return;
+    if (!device_ || now - openedAt_ < 500ms || now - chipsAt_ < (justWoken() || now - openedAt_ < 10s || chips_.restless() ? 50ms : 250ms)) return;
     chipsAt_ = now;
     if (std::exchange(chipsFrom_, openedAt_) != openedAt_) chips_.forget();
     lock.unlock();  // Reading takes a moment, and the output must not wait for it.
@@ -340,19 +354,20 @@ void Engine::checkChips(std::unique_lock<std::mutex>& lock) {
     // the last repair is kept for when that is over.
     const bool restarted = chips_.restarted(mended_ || chipRepairs_ > 1 ? 200ms : 4000ms);
     // Two blocks are in the chip at times, and there has to be some room left, or it runs too fast unseen.
-    const bool endless = mended_ && chips_.endless();
-    if (endless) chip_ = chips_.one();
     const bool fits = restarted && chips_.room() >= 3 * largeBlock;
+    // An older sound server goes another way, below.
+    auto fast = mended_ ? chips_.tooFast() : std::nullopt;
     lock.lock();
     // Not before the last repair, which waits for seconds.
     doubtful_ = !mended_ && chipRepairs_ > 1 && (restarted || chips_.restless());
-    // It plays faster than it tells, and nothing ends that but another rate.
-    if (endless) {
-        chips_.forget();
-        if (endlessRepairs_ <= 0) return;
-        --endlessRepairs_;
-        endless_ = wrongChip_ = true;
-        journal_.note("Sound: the chip runs empty again and again, so the output is opened again", true);
+    if (fast && fastRepairs_ > 0) {
+        --fastRepairs_;
+        fast_ = fast;
+        wrongChip_ = true;
+        char text[120];
+        std::snprintf(text, sizeof text, "Sound: the chip tells %d Hz but plays at %.1f %% of that, so the output is opened again", fast->rate,
+                      fast->speed * 100);
+        journal_.note(text, true);
         return;
     }
     if (!restarted) return;
@@ -413,7 +428,7 @@ void Engine::run() {
         const auto busy = [&] {
             return stopping_ || woke_ || playRequest_ || stopRequest_ || (ended_ ? next_.token != 0 : room() > capacity_ / 8);
         };  // Woken by each callback; an eighth is one second.
-        wake_.wait_for(lock, justWoken() ? 50ms : 500ms, busy);
+        wake_.wait_for(lock, justWoken() ? 25ms : 500ms, busy);
         if (stopping_) {
             silence(lock);
             break;
@@ -442,7 +457,7 @@ void Engine::run() {
             } else if (asleep || still > 0.7) {
                 repairs_ = 4;
                 chipRepairs_ = 5;
-                endlessRepairs_ = 2;
+                fastRepairs_ = clockRepairs_ = 3;
                 sleptAt_ = std::chrono::steady_clock::now();
                 told_ = 0;
                 wrongClock_ = true;
@@ -454,12 +469,14 @@ void Engine::run() {
             wait_ = {};
         }
         checkSpeed();
-        checkChips(lock);
+        if (checkClock(lock)) chips_.forget();
+        else checkChips(lock);
         // Without an open output there is nothing to set. It is measured when it is opened.
         const bool clock = std::exchange(wrongClock_, false), chip = std::exchange(wrongChip_, false),
                    small = std::exchange(smallOutput_, false);
         if ((clock || chip || small) && device_) {
-            openAnew(lock, clock || chip, clock || chip);
+            const bool whole = (clock || chip) && !fast_;  // That one is stopped in its own way.
+            openAnew(lock, whole, whole);
             woke_ = false;
             alive = std::chrono::steady_clock::now();
             continue;

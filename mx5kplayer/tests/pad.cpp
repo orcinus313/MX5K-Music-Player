@@ -5,6 +5,7 @@
 // "starve" lets five blocks go missing within a moment, "starving" one in forty until blocks of 2048 come.
 // "slow" is a sleep after which it runs too slow by a few percent, until it was opened twice at 44.1 kHz.
 // "stall" lets the output ask for nothing for a while, as in a sleep that the clocks do not count.
+// "slew" makes the clock of the system run nine percent slower than the raw one, until "steady".
 // The file $TEST_PAD.map, if there is one, holds the numbers of A, B, X and Y of a gamepad that seems to
 // be connected, its GUID and its name.
 #include <SDL.h>
@@ -25,6 +26,7 @@ namespace {
 std::atomic<int> slept{0}, broken{0}, slowed{0};
 std::atomic<bool> drifting{false}, starving{false}, stalled{false};
 std::atomic<int> starve{0};
+std::atomic<long long> slewedFrom{0};
 SDL_AudioCallback player = nullptr;
 std::atomic<int> loud{-1};  // Blocks with sound since a sleep, until the output is opened again.
 std::atomic<Uint32> blindUntil{0};  // A picture shown before the display has woken up is lost.
@@ -74,6 +76,12 @@ struct Pad {
                         else starving = true;
                         continue;
                     }
+                    if (line == "slew" || line == "steady") {
+                        timespec time{};
+                        syscall(SYS_clock_gettime, CLOCK_MONOTONIC_RAW, &time);
+                        slewedFrom = line == "slew" ? time.tv_sec * 1000000000LL + time.tv_nsec : 0;
+                        continue;
+                    }
                     if (line == "stall") {
                         stalled = true;
                         continue;
@@ -119,6 +127,11 @@ struct Pad {
 extern "C" int clock_gettime(clockid_t clock, timespec* time) noexcept {
     const long result = syscall(SYS_clock_gettime, clock, time);
     if (clock == CLOCK_BOOTTIME) time->tv_sec += slept;
+    if (const long long from = slewedFrom; from && clock == CLOCK_MONOTONIC_RAW) {
+        const long long all = time->tv_sec * 1000000000LL + time->tv_nsec;
+        time->tv_sec = (all + (all - from) / 11) / 1000000000;
+        time->tv_nsec = (all + (all - from) / 11) % 1000000000;
+    }
     return static_cast<int>(result);
 }
 extern "C" SDL_AudioDeviceID SDL_OpenAudioDevice(const char* name, int capture, const SDL_AudioSpec* want, SDL_AudioSpec* have, int allowed) {

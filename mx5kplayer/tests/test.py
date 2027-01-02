@@ -314,6 +314,43 @@ def first():
     quit_player(process)
 
 
+def keys():
+    """The places of the keys for hiragana, katakana, letters and signs, and the ways between them."""
+    for i in range(2):
+        tone(f"一/{i}.flac", 440, seconds=100, track=i + 1)
+    process = launch()
+    play_all_songs_row(0)
+    until(word="play")
+    page(2)
+
+    def save(name, *buttons):
+        press("y", *["dpdown"] * 12, "a")
+        time.sleep(0.3)
+        press(*buttons, "start")
+        wait_for((CONF / f"playlists/{name}.m3u").exists, name)
+    press("y", *["dpdown"] * 12, "a")
+    for name in ("1-hiragana", "2-katakana", "3-letters", "4-signs"):
+        time.sleep(0.3)
+        shot(name)
+        press("y")
+    press("b")
+    # Right along the first line to the space, down over delete and enter, over the gap, and to the last line.
+    save("ヴぉろ", *["dpright"] * 10, *["dpdown"] * 3, "a", "dpdown", "a", *["dpup"] * 4, "dpleft", "a")
+    # Along the last column: two characters, and the second one goes again.
+    save("らわ", *["dpright"] * 5, "a", "dpdown", "a", "a", *["dpright"] * 5, "a")
+    save("ャ", "y", *["dpdown"] * 7, *["dpright"] * 3, "a")
+    passed("hiragana and katakana are in lines of two groups")
+    # 0 is at the left. Nothing is below 9, so the last key there comes, and two to the left is delete.
+    save("09", "y", "y", *["dpdown"] * 5, "a", *["dpright"] * 9, "a", "a", "dpdown", "dpleft", "dpleft", "a")
+    # Above 9 there is a gap, and above that a letter.
+    save("9t", "y", "y", *["dpdown"] * 5, *["dpright"] * 9, "a", "dpup", "a")
+    passed("the digits begin at the left, and gaps are skipped")
+    open_category(7)
+    time.sleep(0.3)
+    shot("5-search")
+    quit_player(process)
+
+
 def queue():
     """What the queue does with albums, shuffle, repeat, playlists, missing and broken songs, and a restart."""
     for i, name in enumerate("dcba", 1):
@@ -533,7 +570,7 @@ def places():
     (ROOT / "proc/self/mountinfo").write_text("\n".join(rows) + "\n")
 
     process = launch()
-    assert "Volume of the system: wpctl" in log(), log()
+    wait_for(lambda: "Volume of the system: wpctl" in log(), "volume of the system")
     time.sleep(1)
     shot("volume-45")
     level.write_text("Volume: 0.50 [MUTED]\n")
@@ -1047,71 +1084,121 @@ def once():
 
 
 def fixed():
-    """MustardOS 2612: PipeWire holds the chip at 44100 Hz, where it runs empty without an end. It is moved to 48000."""
+    """MustardOS 2612: after a sleep the chip tells 44100 Hz but plays faster, and runs empty without an end."""
     tone("一/a.flac", 440, seconds=200)
     (ROOT / "usr/lib").mkdir(parents=True)
     (ROOT / "usr/lib/libpipewire-0.3.so.0").symlink_to("libpipewire-0.3.so.0.1612.0")
+    (ROOT / "sys/kernel/debug/clk").mkdir(parents=True)
+    (ROOT / "sys/kernel/debug/clk/clk_summary").write_text("  pll_audiox4  1 1 98304000\n  pll_gpu  1 1 500000000\n")
+    clock = ROOT / "sys/class/rtc/rtc0"
+    clock.mkdir(parents=True)
     chip = ROOT / "proc/asound/card0/pcm0p/sub0"
     chip.mkdir(parents=True)
-    rate = WORK / "rate"
-    rate.write_text("44100")
-    start = [100]
-
-    def begin():
-        start[0] += 1
-        (chip / "hw_params").write_text(f"format: S16_LE\nrate: {rate.read_text().strip()} (1/1)\nperiod_size: 256\nbuffer_size: 2048\n")
-        (chip / "new").write_text(f"state: RUNNING\ntrigger_time: {start[0]}.5\ntstamp      : 900.0\ndelay       : 512\nhw_ptr      : 1000\n")
-        (chip / "new").rename(chip / "status")
-    begin()
-    tools, asked = WORK / "tools", WORK / "asked"
+    tools, asked, rate = WORK / "tools", WORK / "asked", WORK / "rate"
     tools.mkdir()
-    (tools / "wpctl").write_text("#!/bin/sh\n[ $1 = inspect ] && echo 'id 42, type PipeWire:Interface:Node' || echo 'Volume: 0.45'\n")
-    (tools / "pw-cli").write_text(f'#!/bin/sh\necho "$@" >> {asked}\n[ $1 = set-param ] && echo 48000 > {rate} || echo closed > {chip}/status\n')
-    for name in ("wpctl", "pw-cli"):
+    rate.write_text("44100")
+    for name, text in {
+        "pw-top": "echo 'R 57 512 48000 the graph'",
+        "wpctl": "[ $1 = inspect ] && echo 'id 42, type PipeWire:Interface:Node' || echo 'Volume: 0.45'",
+        "pw-cli": f'echo "$@" >> {asked}; if [ $1 = set-param ]; then echo 48000 > {rate}; else touch {WORK}/suspend; fi',
+        "chronyc": f"echo chronyc $@ >> {asked}; echo steady > {PAD}; echo '200 OK'",
+    }.items():
+        (tools / name).write_text(f"#!/bin/sh\n{text}\n")
         (tools / name).chmod(0o755)
     os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
-    opens = lambda: re.findall(r"^Sound: \w+, (\d+) Hz", log(), re.M)
-    again = lambda: log().count("runs empty again and again")
+    going, speeds, empty = [True], {"44100": 1.0, "48000": 1.0}, [False]  # How fast it is at each rate.
 
-    def server():
-        """Starts the chip when the output is opened, and again and again while it is at 44100 Hz and is to fail."""
-        while True:
-            if "closed" in (chip / "status").read_text():
-                if log().rfind("Sound: pulseaudio") > log().rfind("the chip was "):
-                    begin()
-            elif failing[0]:
-                begin()
-            time.sleep(0.2)
-    failing = [False]
-    threading.Thread(target=server, daemon=True).start()
-    process = launch()
-    play_all_songs_row(0)
-    sounds(440)
-    time.sleep(3)
-    begin()
-    time.sleep(6)
-    assert opens() == ["48000"] and again() == 0 and not asked.exists(), log()[-900:]
-    passed("a chip at 44100 Hz that is right, or ran empty once, is left alone")
+    def run():
+        """Plays at its true speed. One that is too fast runs empty after a while, as does any when told so."""
+        begun, told = time.monotonic(), 0
+        while going[0]:
+            now = time.monotonic()
+            if (WORK / "suspend").exists():
+                (WORK / "suspend").unlink()
+                (chip / "new").write_text("closed\n")
+                (chip / "new").rename(chip / "status")
+                time.sleep(0.15)
+                begun = time.monotonic()
+                continue
+            hertz = rate.read_text().strip() or "48000"
+            if (speeds[hertz] > 1.02 or empty[0]) and now - begun > 0.18: begun = now
+            (chip / "hw").write_text(f"format: S16_LE\nrate: {hertz} ({hertz}/1)\nperiod_size: 256\nbuffer_size: 2048\n")
+            (chip / "hw").rename(chip / "hw_params")
+            (chip / "new").write_text(f"state: RUNNING\ntrigger_time: {begun:.6f}\ntstamp      : {now:.6f}\ndelay       : 512\n"
+                                      f"hw_ptr      : {int((now - begun) * int(hertz) * speeds[hertz]) // 64 * 64}\n")
+            (chip / "new").rename(chip / "status")
+            (clock / "new").write_text(f"{int(time.time())}\n")
+            (clock / "new").rename(clock / "since_epoch")
+            time.sleep(0.01)
+    thread = threading.Thread(target=run)
+    thread.start()
+    opens = lambda: log().count("\nSound: pulseaudio, ")
+    fast = lambda: re.findall(r"the chip tells (\d+) Hz but plays at (\d+\.\d) %", log())
+    try:
+        process = launch()
+        play_all_songs_row(0)
+        sounds(440)
+        wait_for(lambda: "End of the answers" in log(), "asked while all is well", 20)
+        wait_for(lambda: "Time: " in log(), "the time compared", 12)
+        told = [int(n) for n in re.findall(r"plays (\d+) frames a second", log())]
+        assert told and all(abs(n - 44100) < 300 for n in told), told
+        assert "the graph" in log() and "pll_audiox4" in log() and "pll_gpu" not in log(), log()
+        ticks = re.findall(r"Time: ([\d.]+) s by the system in (\d+) s", log())
+        assert ticks and all(abs(float(a) - int(b)) < 0.3 for a, b in ticks), log()
+        empty[0] = True
+        time.sleep(4)
+        empty[0] = False
+        assert opens() == 1 and not fast() and not asked.exists(), log()[-1500:]
+        passed("a chip with the right speed is left at 44100 Hz, even when it runs empty")
 
-    failing[0] = True
-    wait_for(lambda: again() == 1, "noticed", 8)
-    failing[0] = False
-    wait_for(lambda: len(opens()) == 2, "opened again", 6)
-    sounds(440, "at 48000 Hz")
-    assert "Sound: the chip was moved to 48000 Hz" in log() and ", began again " in log(), log()[-900:]
-    assert asked.read_text() == 'set-param 42 Props { params = [ "audio.rate" 48000 ] }\nsend-command 42 Suspend {}\n', asked.read_text()
-    assert "rate: 48000" in (chip / "hw_params").read_text() and state()["word"] == "play"
-    passed("a chip that runs empty without an end is moved to 48000 Hz")
+        speeds["44100"] = 1.08
+        pad("stall")
+        wait_for(lambda: "moved to 48000 Hz" in log(), "moved", 8)
+        sounds(440, "at 48000 Hz")
+        assert len(fast()) == 1 and fast()[0][0] == "44100" and 105 < float(fast()[0][1]) < 111, fast()
+        assert asked.read_text() == 'set-param 42 Props { params = [ "audio.rate" 48000 ] }\nsend-command 42 Suspend {}\n', asked.read_text()
+        count = opens()
+        pad("stall")
+        wait_for(lambda: opens() == count + 1, "opened again after the next sleep", 8)
+        time.sleep(4)
+        assert len(fast()) == 1 and opens() == count + 1 and state()["word"] == "play", log()[-1500:]
+        passed("one that plays too fast after a sleep is moved to 48000 Hz, and stays there after the next")
 
-    failing[0] = True
-    wait_for(lambda: again() == 2 and len(opens()) == 3, "once more", 10)
-    assert "the chip was left at 48000 Hz" in log() and len(asked.read_text().splitlines()) == 2, log()[-900:]
-    time.sleep(6)
-    assert again() == 2 and len(opens()) == 3, "not for ever"
-    failing[0] = False
-    sounds(440, "still")
-    quit_player(process)
-    passed("the output is not opened again for ever")
+        asked.unlink()
+        pad("slew")
+        wait_for(asked.exists, "chrony asked before the chip runs empty", 1)
+        time.sleep(3)
+        assert asked.read_text() == "chronyc -a makestep\n" and opens() == count + 1, asked.read_text()
+        assert re.search(r"Clock: that of the system runs at 9[1-6]\.\d % of its speed, .*: 200 OK", log()), log()[-1500:]
+        sounds(440, "after the step")
+        (tools / "new").write_text(f"#!/bin/sh\necho chronyc $@ >> {asked}\necho '501 Not authorised'\n")
+        (tools / "new").chmod(0o755)
+        (tools / "new").rename(tools / "chronyc")
+        pad("stall")
+        wait_for(lambda: opens() == count + 2, "opened again", 8)
+        speeds["48000"] = 1.09
+        pad("slew")
+        wait_for(lambda: asked.read_text().count("makestep") == 4, "asked three more times", 8)
+        time.sleep(4)
+        assert asked.read_text().count("makestep") == 4 and len(fast()) == 1 and opens() == count + 2, log()[-1500:]
+        speeds["48000"] = 1.0
+        pad("steady")
+        time.sleep(1)
+        passed("when it is the clock of the system that runs slow, chrony is asked at once to put it right, but not for ever")
+        count += 1
+
+        speeds["48000"] = 1.08
+        wait_for(lambda: len(fast()) == 4, "three more times", 20)
+        wait_for(lambda: log().count("stopped, to begin anew") == 3, "told", 5)
+        time.sleep(5)
+        assert len(fast()) == 4 and opens() == count + 4, log()[-1500:]
+        speeds["48000"] = 1.0
+        sounds(440, "still")
+        quit_player(process)
+        passed("the output is not opened again for ever")
+    finally:
+        going[0] = False
+        thread.join()
 
 
 def mended():
@@ -1201,6 +1288,7 @@ def awake():
     wait_for(lambda: not pause.exists(), "not while paused", 3)
     press("start")
     wait_for(pause.exists, "again", 3)
+    wait_for(lambda: log().count("Playback: begins") == 2, "told too", 3)  # A moment after the file.
     told = re.findall(r"^Playback: (\w+) at [\d:]+, (\d+\.\d) s after button (\w+)$", log(), re.M)
     assert [(what, name) for what, _, name in told] == [("begins", "a"), ("ends", "start"), ("begins", "start")], log()
     assert all(float(ago) < 3 for _, ago, _ in told), told

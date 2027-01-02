@@ -10,7 +10,7 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
 parts=("$@")
-[ $# -gt 0 ] || parts=(first sound queue tags places levels boost themes device sleep drift starve restart once mended fixed awake printed panel wake transfer picture held)
+[ $# -gt 0 ] || parts=(first keys sound queue tags places levels boost themes device sleep drift starve restart once mended fixed awake printed panel wake transfer picture held)
 # The parts do not depend on each other, so each runs in a container of its own, at once.
 pids=()
 for part in "${parts[@]}"; do

@@ -46,18 +46,6 @@ public:
         }
         return least;
     }
-    // The chip that runs, with its rate. Nothing without one, or with more.
-    Pcm one() const {
-        const auto all = running();
-        Pcm chip;
-        if (all.size() != 1) return chip;
-        const auto& status = all.begin()->first;
-        if (std::sscanf(status.c_str() + root_.size(), "/proc/asound/card%d/pcm%dp/", &chip.card, &chip.device) != 2) return {};
-        std::ifstream file(status.substr(0, status.rfind('/')) + "/hw_params");
-        for (std::string row; std::getline(file, row);)
-            if (row.rfind("rate:", 0) == 0) chip.rate = std::atoi(row.c_str() + 5);
-        return chip;
-    }
     // Whether a chip was found since the output was opened. Some kernels are built without telling of them.
     bool seen() const { return !begun_.empty(); }
     // There are sound cards, but the kernel was built without telling what their chips do.
@@ -76,8 +64,52 @@ public:
     void forget() {
         begun_.clear();
         changed_ = {};
-        changes_ = 0;
         looks_ = 0;
+        run_ = {};
+        frames_ = starts_ = 0;
+        seconds_ = 0;
+    }
+    // To be asked after restarted(), often enough to see a run of less than a fifth of a second. The chip, when
+    // it was started again and again and plays clearly faster than its rate. Its position belongs to the time
+    // beside it, so it does not matter when this is called.
+    std::optional<Pcm> tooFast() {
+        if (begun_.size() != 1) return {};
+        const auto& path = begun_.begin()->first;
+        std::ifstream file(path);
+        Run now;
+        bool running = false;
+        for (std::string row; std::getline(file, row);) {
+            const auto colon = row.find(':');
+            if (colon == row.npos) continue;
+            const auto value = row.c_str() + colon + 1;
+            if (row.rfind("state", 0) == 0) running = row.find("RUNNING") != row.npos;
+            if (row.rfind("trigger_time", 0) == 0) now.begun = value;
+            if (row.rfind("tstamp", 0) == 0) now.time = std::atof(value);
+            if (row.rfind("hw_ptr", 0) == 0) now.place = std::atoll(value);
+        }
+        if (!running || now.begun.empty()) return {};
+        if (now.begun == run_.begun) {
+            if (now.time > run_.time && now.place >= run_.place) {
+                frames_ += now.place - run_.place;
+                seconds_ += now.time - run_.time;
+            }
+        } else if (!run_.begun.empty()) {
+            ++starts_;
+        }
+        run_ = now;
+        if (seconds_ < 0.5) return {};
+        Pcm chip;
+        std::ifstream rates(path.substr(0, path.rfind('/')) + "/hw_params");
+        for (std::string row; std::getline(rates, row);)
+            if (row.rfind("rate:", 0) == 0) chip.rate = std::atoi(row.c_str() + 5);
+        if (chip.rate > 0) chip.speed = static_cast<double>(frames_) / seconds_ / chip.rate;
+        const bool fast = starts_ >= 3 && chip.speed > 1.04;
+        if (fast || seconds_ > 2) {
+            frames_ = starts_ = 0;
+            seconds_ = 0;
+        }
+        if (!fast || std::sscanf(path.c_str() + root_.size(), "/proc/asound/card%d/pcm%dp/", &chip.card, &chip.device) != 2) return {};
+        return chip;
     }
     // The chips that run, each with the time of its start.
     std::map<std::string, std::string> running() const {
@@ -101,22 +133,19 @@ public:
             const auto time = begun(file);
             if (!time || *time == before) continue;
             before = *time;
-            if (changes_++ == 0) restlessFrom_ = now;
             changed_ = now;
         }
         if (changed_ == Clock::time_point{} || now - changed_ < steady) return false;
         changed_ = {};
-        changes_ = 0;
         return true;
     }
 
     // One was started anew, and it is not known yet whether it runs steadily.
     bool restless() const { return changed_ != Clock::time_point{}; }
-    // It was started anew again and again for seconds, and does not come to rest.
-    bool endless() const { return changes_ >= 5 && Clock::now() - restlessFrom_ > std::chrono::milliseconds(1500); }
 
 private:
     using Clock = std::chrono::steady_clock;
+    struct Run { std::string begun; double time = 0; long long place = 0; };
     // When a chip that runs was started.
     static std::optional<std::string> begun(const std::string& path) {
         std::ifstream file(path);
@@ -130,6 +159,10 @@ private:
 
     const std::string root_;
     std::map<std::string, std::string> begun_;
-    int looks_ = 0, changes_ = 0;
-    Clock::time_point changed_{}, restlessFrom_{};
+    int looks_ = 0;
+    Clock::time_point changed_{};
+    Run run_;  // As it was seen last.
+    long long frames_ = 0;
+    double seconds_ = 0;
+    int starts_ = 0;
 };

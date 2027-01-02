@@ -27,8 +27,8 @@ void useTheme(int number) {
 }
 const std::array<const char*, ThemeCount> themeNames{"標準", "黒と赤", "さくら", "青"};
 const std::array<std::string, 4> tabs{"Now Playing", "Library", "Queue", "Settings"};
-const std::array<std::string, SettingRows> settings{"音声出力", "再生設定", "音量補正", "A/B・X/Yボタンの入れ替え", "言語 / Language",
-    "テーマ", "電源管理", "ライブラリ更新", "音楽フォルダ", "Wi-Fiで曲を転送", "アプリを終了"};
+const std::array<std::string, SettingRows> settings{"音声出力情報", "リプレイゲイン", "音量補正", "A/B・X/Yボタンの入れ替え", "言語 / Language",
+    "テーマ", "画面消灯", "ライブラリ更新", "音楽フォルダ", "Wi-Fiで曲を転送", "アプリを終了"};
 const std::array<std::string, CategoryCount> categories{"最近追加した項目", "全曲", "アルバム", "アーティスト",
     "アルバムアーティスト", "ジャンル", "フォルダ", "検索", "プレイリスト", "お気に入り"};
 // The hints name X and Y as they are without the swap.
@@ -245,6 +245,7 @@ void View::text(const std::string& value, int x, int y, int width, Style style,
             if (tex) SDL_RenderCopy(renderer_, tex.get(), nullptr, &dst);
         }
         remaining = std::move(line.rest);
+        remaining.erase(0, remaining.find_first_not_of(' '));  // The space where the line was broken.
         y += static_cast<int>(std::lround(TTF_FontLineSkip(font) / density_));
     }
 }
@@ -425,7 +426,7 @@ void View::rows(const Screen& s, const Playback& p) {
         header = tr("再生キュー");
         detail = counted(p.queue.size(), Counted::Songs);
     } else {
-        header = s.chooseFolder ? tr("音楽フォルダ") : s.chooseReplayGain ? "ReplayGain" : tr("設定");
+        header = s.chooseFolder ? tr("音楽フォルダ") : s.chooseReplayGain ? tr("リプレイゲイン") : tr("設定");
         detail = s.chooseFolder ? (s.folderPath.empty() ? tr("フォルダを開き「このフォルダを使う」を選ぶと、アプリが再起動します") : s.folderPath) :
                  tr(s.settingsNotice);
     }
@@ -463,7 +464,7 @@ void View::rows(const Screen& s, const Playback& p) {
                 if (p.replayGain == label) note = tr("使用中");
             } else {
                 label = tr(settings[i]);
-                const std::array<std::string, SettingRows> notes{outputText(s) + "  ·  " + rateText(p.outputRate), "ReplayGain · " + orDash(p.replayGain),
+                const std::array<std::string, SettingRows> notes{outputText(s) + "  ·  " + rateText(p.outputRate), orDash(p.replayGain),
                     (s.headphones < 0 ? "" : outputText(s) + "   ") + "←  " + volumeText(p) + "  →", confirmButton(s) + tr(" 決定   ") + backButton(s) + tr(" 戻る") + named(s, tr("   Y 操作メニュー")),
                     englishText ? "English" : "日本語", tr(themeNames[s.theme]) + tr("（決定で変更）"), screenOffText(s.screenOff),
                     s.library.status.empty() ? tr("決定で音楽フォルダを読み直す") : tr(s.library.status) + (s.library.count ? "  " + std::to_string(s.library.count) : ""),
@@ -551,18 +552,46 @@ void View::draw(const Screen& s, const Playback& p, const Art& art) {
 void View::present() { SDL_RenderPresent(renderer_); }
 
 std::vector<std::string> keyboardKeys(int mode, bool search) {
+    // "none" is a place without a key, "line" goes on at the left.
     static const std::array<const char*, 4> pages{
-        "あ い う え お か き く け こ さ し す せ そ た ち つ て と な に ぬ ね の は ひ ふ へ ほ ま み む め も や ゆ よ ら り る れ ろ わ を ん が ぎ ぐ げ ご ざ じ ず ぜ ぞ だ ぢ づ で ど ば び ぶ べ ぼ ぱ ぴ ぷ ぺ ぽ ぁ ぃ ぅ ぇ ぉ ゃ ゅ ょ っ ー",
-        "ア イ ウ エ オ カ キ ク ケ コ サ シ ス セ ソ タ チ ツ テ ト ナ ニ ヌ ネ ノ ハ ヒ フ ヘ ホ マ ミ ム メ モ ヤ ユ ヨ ラ リ ル レ ロ ワ ヲ ン ガ ギ グ ゲ ゴ ザ ジ ズ ゼ ゾ ダ ヂ ヅ デ ド バ ビ ブ ベ ボ パ ピ プ ペ ポ ァ ィ ゥ ェ ォ ャ ュ ョ ッ ヴ ー",
-        "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9",
+        "あ い う え お ら り る れ ろ 空白 "
+        "か き く け こ わ を ん っ ー 削除 "
+        "さ し す せ そ が ぎ ぐ げ ご 決定 "
+        "た ち つ て と ざ じ ず ぜ ぞ none "
+        "な に ぬ ね の だ ぢ づ で ど none "
+        "は ひ ふ へ ほ ば び ぶ べ ぼ none "
+        "ま み む め も ぱ ぴ ぷ ぺ ぽ ヴ "
+        "や ゆ よ ゃ ゅ ょ ぁ ぃ ぅ ぇ ぉ ",
+        "ア イ ウ エ オ ラ リ ル レ ロ 空白 "
+        "カ キ ク ケ コ ワ ヲ ン ッ ー 削除 "
+        "サ シ ス セ ソ ガ ギ グ ゲ ゴ 決定 "
+        "タ チ ツ テ ト ザ ジ ズ ゼ ゾ none "
+        "ナ ニ ヌ ネ ノ ダ ヂ ヅ デ ド none "
+        "ハ ヒ フ ヘ ホ バ ビ ブ ベ ボ none "
+        "マ ミ ム メ モ パ ピ プ ペ ポ ヴ "
+        "ヤ ユ ヨ ャ ュ ョ ァ ィ ゥ ェ ォ ",
+        "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z a b c d e f g h i j k l m n o p q r s t u v w x y z line 0 1 2 3 4 5 6 7 8 9",
         "! # $ % & ' ( ) + , - . ; = @ [ ] ^ _ ` { } ~ ・ ！ ？ 「 」 （ ） ＋ 〜 ＆ ％ #"};
-    std::istringstream chars(!search ? pages[mode] : mode == 0 ? std::string(pages[0]) + " ゔ" :
-        mode == 2 ? "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9" : pages[mode]);
+    std::istringstream chars(search && mode == 2 ? "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z line 0 1 2 3 4 5 6 7 8 9" : pages[mode]);
     std::vector<std::string> keys;
-    for (std::string item; chars >> item;) keys.push_back(std::move(item));
-    keys.resize((keys.size() + keyboardColumns - 1) / keyboardColumns * keyboardColumns);
+    const auto columns = static_cast<std::size_t>(keyboardColumns(mode));
+    const auto fill = [&] { keys.resize((keys.size() + columns - 1) / columns * columns); };
+    for (std::string item; chars >> item;) {
+        if (item == "line") fill();
+        else keys.push_back(item == "none" ? "" : std::move(item));
+    }
+    if (mode < 2) return keys;
+    fill();
     for (const auto* control : {"空白", "削除", "決定", "取消"}) keys.emplace_back(control);
     return keys;
+}
+int keyBeside(const std::vector<std::string>& keys, int columns, int from, int x, int y) {
+    const int size = static_cast<int>(keys.size()), step = x + y * columns;
+    for (int i = from + step; i >= 0 && i < size; i += step) if (!keys[i].empty()) return i;
+    if (y <= 0) return from;
+    // Nothing straight below: the last key of the next line, as the lines are of different length.
+    for (int i = std::min((from / columns + 2) * columns, size) - 1; i / columns > from / columns; --i) if (!keys[i].empty()) return i;
+    return from;
 }
 
 // Where to go with the browser, the number to enter there, and what is arriving.
@@ -603,7 +632,9 @@ void View::transfer(const Screen& s) {
     }
     if (t.saved) text(tr("保存したファイル  ") + std::to_string(t.saved), ix, area.y + 82, iw, Tiny, accent);
     text(s.overlay.warning.empty() ? tr("閉じると転送は止まります。信頼できるWi-Fiで使ってください") : s.overlay.warning,
-         x, 356, w, Tiny, s.overlay.warning.empty() ? muted : accent, 2);
+         x, 352, w, Tiny, s.overlay.warning.empty() ? muted : accent);
+    text(tr("別のWi-Fiにつなぎ直すには: アプリを終了し（SELECT + START）、本体の設定でWi-Fiを選んでから、もう一度この画面を開く"),
+         x, 382, w, Tiny, muted, 2);
     text(hint, x, height_ - 38, w, Tiny, muted);
 }
 // Three pages over the page below, which stays faintly visible: the file, its tags, and the
@@ -716,16 +747,18 @@ void View::overlay(const Screen& s) {
     text(o.value + o.composition + "│", left + 10, 47, span - 20, Body, textColor);
     text(tr(o.warning.empty() ? modes[o.keyboard] : o.warning), left, 86, span, Tiny, o.warning.empty() ? muted : accent);
     const auto keys = keyboardKeys(o.keyboard, o.search);
-    const int lines = std::max(1, (static_cast<int>(keys.size()) + keyboardColumns - 1) / keyboardColumns);
-    const int pitchX = span / keyboardColumns, pitchY = std::min(44, (hintY - 4 - 114) / lines);
+    const int columns = keyboardColumns(o.keyboard), lines = std::max(1, (static_cast<int>(keys.size()) + columns - 1) / columns);
+    // The first of each group stands out, which helps to find the others.
+    static const std::string heads = " あ か さ た な は ま や ら わ が ざ だ ば ぱ ゃ ぁ ア カ サ タ ナ ハ マ ヤ ラ ワ ガ ザ ダ バ パ ャ ァ ";
+    const int pitchX = span / columns, pitchY = std::min(44, (hintY - 4 - 114) / lines);
     for (int i = 0; i < static_cast<int>(keys.size()); ++i) {
         if (keys[i].empty()) continue;
-        const SDL_Rect key{left + i % keyboardColumns * pitchX, 114 + i / keyboardColumns * pitchY, pitchX - 4, pitchY - 4};
+        const SDL_Rect key{left + i % columns * pitchX, 114 + i / columns * pitchY, pitchX - 4, pitchY - 4};
         box(key, o.focus == i ? focusedColor : rowColor);
         if (o.focus == i) outline(key, accent);
         const auto name = tr(keys[i]);
         text(name, key.x + std::max(2, (key.w - measure(name, Tiny)) / 2), key.y + (key.h - 26) / 2,
-             key.w, Tiny, textColor);
+             key.w, Tiny, heads.find(" " + keys[i] + " ") == heads.npos ? textColor : accent);
     }
     text(confirm + tr(" 入力   ") + back + named(s, tr(" 取消   Y 文字種   START 決定")), left, hintY, span, Tiny, muted);
 }

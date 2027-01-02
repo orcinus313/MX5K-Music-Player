@@ -3,14 +3,14 @@
 MX5K Player plays the music files on your device: FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, Opus, WAV, AIFF and APE.
 
 - **Songs.** Put them into the `music` folder beside your `ports` folder. The player looks there and in the `music` folder of each card, and uses the first one that has songs. `Settings > Music Folder` chooses any other folder.
-- **Wi-Fi.** `Settings > Receive Songs over Wi-Fi` shows an address and a number. Open the address in a browser on the same network, enter the number and choose songs. The player listens on the network only while this page is open.
+- **Wi-Fi.** `Settings > Receive Songs over Wi-Fi` shows an address and a number. Open the address in a browser on the same network, enter the number and choose songs. The player listens on the network only while this page is open. To use another Wi-Fi, quit the player, choose the network in the settings of your device, then start the player and open this page again.
 - **Language.** English at first. `Settings > 言語 / Language` switches between English and Japanese.
 - **Theme.** `Settings > Theme` changes the colors: Standard, Black and Red, Sakura, Blue.
 - **Volume.** Use the volume buttons of your device. Now Playing shows its volume where the system tells it. `Player Volume` in Settings lowers the sound further, down to -45 dB in steps of 1 dB. Speaker and headphones each keep their own value: plug in the headphones first to set theirs, for example when even the lowest volume of the device is too loud for them. plumOS makes all sound up to 15 dB louder, which cuts off the peaks of loud songs; the player takes that back by itself.
 - **Loud songs crackle on the speaker?** The sound chip of the GKD Pixel2 can overflow when it mixes left and right for its speaker, even at a low volume. Lower `Player Volume` until it is gone, about -6 dB, and turn the device up instead. Headphones do not need that.
-- **ReplayGain.** Off at first. `Playback` in Settings turns it on for files that have the tags. The player never writes to your songs.
+- **ReplayGain.** Off at first. `ReplayGain` in Settings turns it on for files that have the tags. The player never writes to your songs.
 - **Headphones.** Where the system reports it, pulling out the headphones pauses the music. **Pause before you plug headphones in while the speaker is loud:** on some systems the first moment comes out of them at the volume of the speaker, before the system changes to theirs. In the same way, the speaker may be heard for a moment when they are pulled out.
-- **Sleep.** The screen goes dark after a minute and the music goes on. Any button lights it again. The time is set in Settings.
+- **Sleep.** The screen goes dark after a minute and the music goes on. Any button lights it again. `Screen Off` in Settings sets the time.
 - **The sound stops after some minutes?** Some systems mute the sound or go to sleep when no button was pressed for a while. On MustardOS and KNULLI the player holds back that idle timer (dimming, muting, sleep) for as long as music plays. On other systems, look for it in the power settings and turn it off.
 - **Question marks in the names of files?** Some systems, such as ROCKNIX, read cards with FAT32 without letters beyond English, and hand every other letter to the player as `?`. Use a card with exFAT for such names.
 - Cue sheets are not supported.

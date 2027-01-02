@@ -25,7 +25,10 @@ struct Overlay {
     int focus = 0, keyboard = 0;
     bool limitReached = false, search = false;
 };
-constexpr int keyboardColumns = 12;
+// Hiragana and katakana are in lines of two groups and a column of its own, letters and signs follow each other.
+constexpr int keyboardColumns(int mode) { return mode < 2 ? 11 : 12; }
+// The key to that side of another one. Places without a key are skipped.
+int keyBeside(const std::vector<std::string>& keys, int columns, int from, int x, int y);
 // The search tells neither case nor hiragana and katakana apart and needs fewer keys.
 std::vector<std::string> keyboardKeys(int mode, bool search = false);
 

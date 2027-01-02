@@ -14,6 +14,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -66,6 +67,7 @@ private:
     void openAnew(std::unique_lock<std::mutex>& lock, bool stop, bool otherRate);
     bool awaitStop();
     void checkSpeed();
+    bool checkClock(std::unique_lock<std::mutex>& lock);
     void checkChips(std::unique_lock<std::mutex>& lock);
     void silence(std::unique_lock<std::mutex>& lock);
     void tellServer();
@@ -120,11 +122,12 @@ private:
     // would otherwise be interrupted again and again.
     int chipRepairs_ = 3;
     const bool mended_ = chips_.mended();
-    // The same for a chip that does not come to rest, for it plays faster than it tells.
-    int endlessRepairs_ = 2;
-    bool endless_ = false;
-    Pcm chip_;  // That one.
+    // The same for a chip that plays faster than it tells, and for the clock of the system.
+    int fastRepairs_ = 3, clockRepairs_ = 3;
+    std::optional<Pcm> fast_;  // That one, until the output is opened anew.
     const ChipRate chipRate_;
+    SystemClock clock_;
+    std::chrono::steady_clock::time_point clockAskedAt_{};
     std::chrono::steady_clock::time_point sleptAt_{};
     std::atomic<int> block_{smallBlock};
     std::thread thread_;

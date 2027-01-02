@@ -878,16 +878,9 @@ private:
             return true;
         }
         if (action == Action::Up || action == Action::Down || action == Action::Left || action == Action::Right) {
-            const int delta = action == Action::Up ? -keyboardColumns : action == Action::Down ?
-                              keyboardColumns : action == Action::Left ? -1 : 1;
-            int target = editor.focus + delta;
-            if (action == Action::Down && target >= static_cast<int>(keys.size()) - 4)
-                target = std::min(target, static_cast<int>(keys.size()) - 1);
-            if (target >= 0 && target < static_cast<int>(keys.size()) && keys[target].empty() && delta > 0)
-                while (target < static_cast<int>(keys.size()) && keys[target].empty()) ++target;
-            if (target >= 0 && target < static_cast<int>(keys.size()) && keys[target].empty() && delta < 0)
-                while (target >= 0 && keys[target].empty()) --target;
-            if (target >= 0 && target < static_cast<int>(keys.size())) editor.focus = target;
+            editor.focus = keyBeside(keys, keyboardColumns(editor.keyboard), editor.focus,
+                                     action == Action::Left ? -1 : action == Action::Right ? 1 : 0,
+                                     action == Action::Up ? -1 : action == Action::Down ? 1 : 0);
             return true;
         }
         return false;
